@@ -57,7 +57,7 @@ public static class LevelPatch
     [HarmonyTranspiler]
     public static IEnumerable<CodeInstruction> MainMenu_Init_Transpiler(IEnumerable<CodeInstruction> instructions)
     {
-        return InsertBeforeKey(instructions.ToList(), 23, IconId, "Mod Options");
+        return InsertBeforeKey([.. instructions], 23, IconId, "Mod Options");
     }
 
     [HarmonyPatch(typeof(LevelGameMenu), "Update")]
@@ -99,7 +99,7 @@ public static class LevelPatch
     [HarmonyTranspiler]
     public static IEnumerable<CodeInstruction> GameMenu_Init_Transpiler(IEnumerable<CodeInstruction> instructions)
     {
-        return InsertBeforeKey(instructions.ToList(), 11, IconId, "Mod Options");
+        return InsertBeforeKey([.. instructions], 11, IconId, "Mod Options");
     }
 
     private static IEnumerable<CodeInstruction> InsertBeforeKey(

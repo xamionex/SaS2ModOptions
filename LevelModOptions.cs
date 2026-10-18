@@ -48,16 +48,19 @@ public class LevelModOptions : LevelBase
 
     // Last-position memory, shared across menu instances so reopening the menu restores the previous mod, category and selected option.
     private static int _lastModIndex;
-    private static readonly Dictionary<string, int> _lastCatByMod = new();
-    private static readonly Dictionary<string, int> _lastSelectedByCat = new();
+    private static readonly Dictionary<string, int> LastCatByMod = new();
+    private static readonly Dictionary<string, int> LastSelectedByCat = new();
 
     // UI Constants
     private const float TabBarHeight = 36f; // height of one tab row
     private const float TabPadX = 18f; // horizontal text padding inside each tab
     private const float ItemHeight = 40f;
-    private const float SectionHeight = 60f;
     private const float TopMargin = 40f; // space above the tab bar
-    private const float BottomMargin = 40f; // space below the last item=
+    private const float BottomMargin = 40f; // space kept clear under the last item, above the control tips
+
+    // The control tips keep the screen position they had before the box was made taller to cover tips
+    private const float OldBoxHeightFactor = 0.7f;
+    private const float TipsOffsetY = 25f;
 
     private float _listX;
     private float _listY;
@@ -101,13 +104,15 @@ public class LevelModOptions : LevelBase
         if (!screen.uiFlag.Contains(9)) screen.uiFlag.Add(9);
         _currentPlayerId = plr.ID; // 0 = Player1, 1 = Player2
 
-        _allConfigs = SaS2ModOptions.RegisteredConfigs
-            .OrderBy(c => c.ModName)
-            .ThenBy(c => c.Order)
-            .ThenBy(c => c.DisplayName)
-            .ToList();
+        _allConfigs =
+        [
+            .. SaS2ModOptions.RegisteredConfigs
+                .OrderBy(c => c.ModName)
+                .ThenBy(c => c.Order)
+                .ThenBy(c => c.DisplayName)
+        ];
 
-        _modTabs = _allConfigs.Select(c => c.ModName).Distinct().ToList();
+        _modTabs = [.. _allConfigs.Select(c => c.ModName).Distinct()];
         _currentModIndex = SaS2ModOptions.RememberLastPosition.Value && _lastModIndex < _modTabs.Count
             ? _lastModIndex
             : 0;
@@ -119,7 +124,7 @@ public class LevelModOptions : LevelBase
 
         // Restore the last category for the restored mod.
         if (SaS2ModOptions.RememberLastPosition.Value && _modTabs.Count > 0 &&
-            _lastCatByMod.TryGetValue(_modTabs[_currentModIndex], out var lastCat) &&
+            LastCatByMod.TryGetValue(_modTabs[_currentModIndex], out var lastCat) &&
             lastCat < _catTabs.Count)
         {
             _currentCatIndex = lastCat;
@@ -136,7 +141,7 @@ public class LevelModOptions : LevelBase
         }
 
         var mod = _modTabs[_currentModIndex];
-        _catTabs = _allConfigs.Where(c => c.ModName == mod).Select(c => c.Category).Distinct().ToList();
+        _catTabs = [.. _allConfigs.Where(c => c.ModName == mod).Select(c => c.Category).Distinct()];
         if (_currentCatIndex >= _catTabs.Count) _currentCatIndex = 0;
 
         if (_catTabs.Count == 0)
@@ -146,12 +151,12 @@ public class LevelModOptions : LevelBase
         }
 
         var cat = _catTabs[_currentCatIndex];
-        _displayedConfigs = _allConfigs.Where(c => c.ModName == mod && c.Category == cat).ToList();
+        _displayedConfigs = [.. _allConfigs.Where(c => c.ModName == mod && c.Category == cat)];
 
         // Restore the last selected option for this category when remembering is on.
         var catKey = mod + "/" + cat;
-        if (SaS2ModOptions.RememberLastPosition.Value && _lastSelectedByCat.TryGetValue(catKey, out var lastSel)
-            && lastSel < _displayedConfigs.Count)
+        if (SaS2ModOptions.RememberLastPosition.Value && LastSelectedByCat.TryGetValue(catKey, out var lastSel)
+                                                      && lastSel < _displayedConfigs.Count)
             _selectedIndex = lastSel;
         else
             _selectedIndex = 0;
@@ -187,6 +192,7 @@ public class LevelModOptions : LevelBase
                 SwitchMod(dir);
                 return;
             }
+
             _currentCatIndex = next;
             RememberCategory();
             RefreshDisplayedConfigs();
@@ -201,7 +207,7 @@ public class LevelModOptions : LevelBase
     private void RememberCategory()
     {
         if (_modTabs.Count > 0 && _currentModIndex < _modTabs.Count)
-            _lastCatByMod[_modTabs[_currentModIndex]] = _currentCatIndex;
+            LastCatByMod[_modTabs[_currentModIndex]] = _currentCatIndex;
     }
 
     // Helper to get the correct ConfigEntryBase for the current player
@@ -288,16 +294,14 @@ public class LevelModOptions : LevelBase
                     if (up)
                     {
                         // Wrap up: jump from the tab row to the bottom of the list.
-                        if (SaS2ModOptions.WrapUp.Value && _displayedConfigs.Count > 0)
-                        {
-                            _tabFocus = TabFocus.List;
-                            SetSelected(_displayedConfigs.Count - 1);
-                            PlaySelect();
-                            EnsureVisible();
-                            return;
-                        }
+                        if (!SaS2ModOptions.WrapUp.Value || _displayedConfigs.Count <= 0) return;
+                        _tabFocus = TabFocus.List;
+                        SetSelected(_displayedConfigs.Count - 1);
+                        PlaySelect();
+                        EnsureVisible();
                         return;
                     }
+
                     // Down enters the category row, or the list when there is only one category.
                     _tabFocus = _catTabs.Count > 1 ? TabFocus.Cats : TabFocus.List;
                     PlaySelect();
@@ -310,6 +314,7 @@ public class LevelModOptions : LevelBase
                         PlaySelect();
                         return;
                     }
+
                     _tabFocus = TabFocus.List;
                     PlaySelect();
                     return;
@@ -323,6 +328,7 @@ public class LevelModOptions : LevelBase
                         PlaySelect();
                         return;
                     }
+
                     break;
             }
 
@@ -482,6 +488,7 @@ public class LevelModOptions : LevelBase
                     RefreshDisplayedConfigs();
                     PlaySelect();
                 }
+
                 _tabFocus = TabFocus.Mods;
                 return true;
             }
@@ -501,6 +508,7 @@ public class LevelModOptions : LevelBase
                     RefreshDisplayedConfigs();
                     PlaySelect();
                 }
+
                 _tabFocus = TabFocus.Cats;
                 return true;
             }
@@ -533,10 +541,8 @@ public class LevelModOptions : LevelBase
         if (_displayedConfigs.Count == 0) return false;
 
         // Item hover / click.
-        foreach (var hit in _itemHitRects)
+        foreach (var hit in _itemHitRects.Where(hit => PointInRect(mouse, hit.Rect)))
         {
-            if (!PointInRect(mouse, hit.Rect)) continue;
-
             // Resting cursor over the list: do nothing, let keyboard/controller drive.
             if (!moved && !leftClick && !rightClick) return false;
 
@@ -747,19 +753,21 @@ public class LevelModOptions : LevelBase
         // Pre-measure each tab width
         var modWidths = new float[_modTabs.Count];
         for (var t = 0; t < _modTabs.Count; t++)
-            modWidths[t] = Text.GetStringSpace(new StringBuilder(_modTabs[t]), 0.65f * scale, player, 1) + TabPadX * 2f * scale;
+            modWidths[t] = Text.GetStringSpace(new StringBuilder(_modTabs[t]), 0.65f * scale, player, 1) +
+                           TabPadX * 2f * scale;
 
         var showCatRow = _catTabs.Count > 1;
         var catWidths = new float[showCatRow ? _catTabs.Count : 0];
         for (var t = 0; t < catWidths.Length; t++)
-            catWidths[t] = Text.GetStringSpace(new StringBuilder(_catTabs[t]), 0.65f * scale, player, 1) + TabPadX * 2f * scale;
+            catWidths[t] = Text.GetStringSpace(new StringBuilder(_catTabs[t]), 0.65f * scale, player, 1) +
+                           TabPadX * 2f * scale;
 
         // Build rows
         var modRows = BuildTabRows(modWidths, boxWidth);
         var catRows = showCatRow ? BuildTabRows(catWidths, boxWidth) : [];
 
         var totalTabHeight = (modRows.Count + catRows.Count) * TabBarHeight * scale
-            + (catRows.Count > 0 ? TabDividerHeight * scale : 0f);
+                             + (catRows.Count > 0 ? TabDividerHeight * scale : 0f);
 
         if (!draw) return totalTabHeight;
 
@@ -830,7 +838,8 @@ public class LevelModOptions : LevelBase
     private const float TabDividerHeight = 10f;
 
     /// Builds the list of rows that fit inside boxWidth, each row a list of tab indices.
-    private static List<List<int>> BuildTabRows(float[] tabWidths, float boxWidth)    {
+    private static List<List<int>> BuildTabRows(float[] tabWidths, float boxWidth)
+    {
         var rows = new List<List<int>>();
         var currentRow = new List<int>();
         var currentRowWidth = 0f;
@@ -854,7 +863,7 @@ public class LevelModOptions : LevelBase
     }
 
     /// Draws a single tab. Focused tabs get a bright border, selected tabs are yellow.
-    private void DrawTab(Rectangle rect, string label, bool focused, bool selected, float scale = 1f)
+    private static void DrawTab(Rectangle rect, string label, bool focused, bool selected, float scale = 1f)
     {
         var textSize = 0.65f * scale;
         if (focused)
@@ -887,13 +896,15 @@ public class LevelModOptions : LevelBase
         var scale = Math.Max(0.5f, Math.Min(2f, SaS2ModOptions.MenuScale.Value));
         _currentScale = scale;
         var boxWidth = vp.Width * 0.5f * scale;
-        var boxHeight = vp.Height * 0.7f * scale;
+        var boxHeight = vp.Height * 0.9f * scale;
 
         // Always assume local coop; menu takes place in respective player's side
         var margin = boxWidth * 0.025f;
         var isMainPlayer = player.ID == GameSessionMgr.gameSession.mainPlayerIdx;
         var boxX = isMainPlayer ? 0f - margin : vp.Width * 0.5f + margin;
+        const float boxYOffset = 30f; // To cover the tips
         var boxY = (vp.Height - boxHeight) / 2f;
+        boxY += boxYOffset * 1.5f; // For full tips coverage
 
         UIRender.DrawRect(new Rectangle((int)boxX, (int)boxY, (int)boxWidth, (int)boxHeight), 0.85f, 0, 1f, 1f,
             UIRender.interfaceTex);
@@ -901,11 +912,14 @@ public class LevelModOptions : LevelBase
         // Draw tabs
         var usedTabHeight = LayoutAndDrawTabs(boxX, boxY, boxWidth, true, scale);
 
-        // Config list area
+        // Where the tips start.
+        var tipsY = vp.Height * (1f + OldBoxHeightFactor * scale) * 0.5f + TipsOffsetY * scale;
+
+        // Config list area. A partly scrolled row can hang below the visible height by up to one item height, so that much is reserved on top of the bottom margin to keep every row clear of the tips.
         _listX = boxX + 40f * scale;
         _listY = boxY + TopMargin * scale + usedTabHeight;
         _listWidth = boxWidth - 80f * scale;
-        var listVisibleHeight = boxHeight - TopMargin * scale - usedTabHeight - BottomMargin * scale;
+        var listVisibleHeight = Math.Max(0f, tipsY - (ItemHeight + BottomMargin) * scale - _listY);
         _currentListVisibleHeight = listVisibleHeight;
 
         var currentY = _listY - _scrollOffset;
@@ -935,7 +949,8 @@ public class LevelModOptions : LevelBase
                 var textColor = selected ? Color.Yellow : Color.White;
                 var textY = currentY + itemHeight * 0.75f;
 
-                Text.DrawText(new StringBuilder(cfg.DisplayName), new Vector2(_listX + 10 * scale, textY), textColor, 0.7f * scale, 0);
+                Text.DrawText(new StringBuilder(cfg.DisplayName), new Vector2(_listX + 10 * scale, textY), textColor,
+                    0.7f * scale, 0);
 
                 var valStr = FormatValue(cfg, selected);
                 Text.DrawText(new StringBuilder(valStr), new Vector2(_listX + _listWidth - ValueWidth * scale, textY),
@@ -945,11 +960,11 @@ public class LevelModOptions : LevelBase
             currentY += itemHeight;
         }
 
-        DrawHelpBar(boxX, boxWidth, boxY + boxHeight, vp.Height, scale);
+        DrawHelpBar(boxX, boxWidth, tipsY, vp.Height, scale);
     }
 
-    // Control tips plus the selected setting's description, drawn right under the menu box.
-    private void DrawHelpBar(float boxX, float boxWidth, float boxBottom, float vpHeight, float scale = 1f)
+    // Control tips plus the selected setting's description, drawn right under the tip bar.
+    private void DrawHelpBar(float boxX, float boxWidth, float tipsY, float vpHeight, float scale = 1f)
     {
         var useKeyboard = player.inputProfile.keyMouseEnable;
         var action = useKeyboard ? "[Space]" : "[a]";
@@ -972,22 +987,24 @@ public class LevelModOptions : LevelBase
             top.Append(useKeyboard ? "  |  \u02efTab\u02f0 On/Off" : "  |  \u02ef[y]\u02f0 On/Off");
         else if (selectedFloat)
             top.Append($"  |  \u02ef{action}\u02f0 Fast: {(_fast ? "On" : "Off")}");
-        var line1Y = boxBottom + 26f * scale;
-        Text.DrawText(top, new Vector2(centerX, line1Y), Color.White, 0.6f * scale, 1, player, 1);
+        Text.DrawText(top, new Vector2(centerX, tipsY), Color.White, 0.6f * scale, 1, player, 1);
 
         // Line 2: back / tab (kept on their own line so the bar does not get too wide).
         var bottom = new StringBuilder();
         bottom.Append("\u02ef[b]\u02f0 Back");
         if (HasTabs)
         {
-            bottom.Append(useKeyboard ? "  |  \u02ef[Z]/[X]\u02f0 Tab  |  \u02ef[Up]/[Dn]\u02f0 Row" : "  |  \u02ef[lt]/[rt]\u02f0 Tab  |  \u02ef[up]/[dn]\u02f0 Row");
+            bottom.Append(useKeyboard
+                ? "  |  \u02ef[Z]/[X]\u02f0 Tab  |  \u02ef[Up]/[Dn]\u02f0 Row"
+                : "  |  \u02ef[lb]/[rb]\u02f0 Tab  |  \u02ef[lu]/[ld]\u02f0 Row");
             if (SaS2ModOptions.DodgeBlockSwitchMods.Value)
-                bottom.Append(useKeyboard ? "  |  \u02ef[Shift]/[Ctrl]\u02f0 Mod" : "  |  \u02ef[R2]/[L2]\u02f0 Mod");
+                bottom.Append(useKeyboard ? "  |  \u02ef[Shift]/[Ctrl]\u02f0 Mod" : "  |  \u02ef[rt]/[lt]\u02f0 Mod");
         }
-        var line2Y = line1Y + 24f * scale;
+
+        var line2Y = tipsY + 30f * scale;
         Text.DrawText(bottom, new Vector2(centerX, line2Y), Color.White, 0.6f * scale, 1, player, 1);
 
-        DrawSelectedDescription(boxX, boxWidth, line2Y + 26f * scale, vpHeight, scale);
+        DrawSelectedDescription(boxX, boxWidth, line2Y + 30f * scale, vpHeight, scale);
     }
 
     // Draws what the currently selected setting does (its config description), word-wrapped to the menu width.
@@ -1003,23 +1020,22 @@ public class LevelModOptions : LevelBase
         var color = new Color(0.75f, 0.75f, 0.75f, 1f);
         var centerX = boxX + boxWidth / 2f;
         var y = startY;
-        foreach (var line in WrapText(desc, size, boxWidth - 80f * scale))
+        // Stop once the lines would run off the bottom of the screen.
+        foreach (var line in WrapText(desc, size, boxWidth - 80f * scale).TakeWhile(line => !(y > vpHeight - 10f * scale)))
         {
-            // Stop once the lines would run off the bottom of the screen.
-            if (y > vpHeight - 10f * scale) break;
             Text.DrawText(new StringBuilder(line), new Vector2(centerX, y), color, size, 1, player, 1);
             y += size * 40f;
         }
     }
 
     // Word-wraps text into lines that fit maxWidth, measured with the game's own font metrics.
-    private List<string> WrapText(string text, float size, float maxWidth)
+    private List<string> WrapText(string txt, float size, float maxWidth)
     {
         var lines = new List<string>();
-        foreach (var rawLine in text.Replace("\r\n", "\n").Split('\n'))
+        foreach (var rawLine in txt.Replace("\r\n", "\n").Split('\n'))
         {
             var current = "";
-            foreach (var word in rawLine.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            foreach (var word in rawLine.Split([' '], StringSplitOptions.RemoveEmptyEntries))
             {
                 // A single word wider than a whole line is hard-split so nothing overflows.
                 if (current.Length == 0 && MeasureText(word, size) > maxWidth)
@@ -1032,8 +1048,10 @@ public class LevelModOptions : LevelBase
                             lines.Add(chunk);
                             chunk = "";
                         }
+
                         chunk += ch;
                     }
+
                     current = chunk;
                     continue;
                 }
@@ -1049,14 +1067,16 @@ public class LevelModOptions : LevelBase
                     current = candidate;
                 }
             }
+
             lines.Add(current);
         }
+
         return lines;
     }
 
     // Width of a string as DrawText renders it at the same size (DrawText scales glyphs by 0.8 internally).
-    private float MeasureText(string text, float size) =>
-        Text.GetStringSpace(new StringBuilder(text), size * 0.8f, player, 1);
+    private float MeasureText(string txt, float size) =>
+        Text.GetStringSpace(new StringBuilder(txt), size * 0.8f, player, 1);
 
     private string FormatValue(SaS2ModOptions.RegisteredConfig config, bool selected)
     {
@@ -1081,8 +1101,7 @@ public class LevelModOptions : LevelBase
         if (entry.SettingType == typeof(float))
         {
             var value = ((ConfigEntry<float>)entry).Value;
-            if (config.IsPercent) return $"{Math.Round(value * 100f)}%";
-            return value.ToString("F2");
+            return config.IsPercent ? $"{Math.Round(value * 100f)}%" : value.ToString("F2");
         }
 
         // String with acceptable-values list: show "Value (N/Total)"
@@ -1110,7 +1129,7 @@ public class LevelModOptions : LevelBase
         if (_modTabs.Count > 0 && _currentModIndex < _modTabs.Count &&
             _catTabs.Count > 0 && _currentCatIndex < _catTabs.Count)
         {
-            _lastSelectedByCat[_modTabs[_currentModIndex] + "/" + _catTabs[_currentCatIndex]] = index;
+            LastSelectedByCat[_modTabs[_currentModIndex] + "/" + _catTabs[_currentCatIndex]] = index;
         }
     }
 

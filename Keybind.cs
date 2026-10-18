@@ -250,7 +250,7 @@ public sealed class Keybind
 
         public Capture(KeyboardState ks, GamePadState gp)
         {
-            _ignoreKb = new HashSet<Keys>(ks.GetPressedKeys());
+            _ignoreKb = [.. ks.GetPressedKeys()];
             _ignorePad = SnapshotPad(gp);
         }
 
