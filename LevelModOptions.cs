@@ -431,6 +431,8 @@ public class LevelModOptions : LevelBase
 
     // Mouse navigation for player 0. Reads MouseMgr public state and the hit-test rects recorded during the previous Draw().
     // Mirrors vanilla CheckMouseHover: hover only re-selects while the cursor is actually moving (MouseMgr.moveFrame > 0), so it never fights keyboard/controller navigation when the cursor is at rest.
+    // Unlike vanilla queueClick, the MouseMgr click and wheel flags stay latched until EndDraw, which runs once per rendered frame while this handler runs once per Update.
+    // They are therefore consumed here as soon as an action is taken, so one press or one wheel notch performs exactly one action no matter how many Updates a frame runs.
     // Returns true when a discrete action (tab/value click or scroll) was performed.
     private bool HandleMouseInput()
     {
@@ -442,10 +444,12 @@ public class LevelModOptions : LevelBase
         var leftClick = clickActive && MouseMgr.isLeftClick;
         var rightClick = clickActive && MouseMgr.isRightClick;
 
-        // Scroll wheel moves the selection, like up/down.
+        // Scroll wheel moves the selection, like up/down. The wheel latch is consumed before moving so one notch steps once.
         if ((MouseMgr.isScrollUp || MouseMgr.isScrollDown) && _displayedConfigs.Count > 0)
         {
             var up = MouseMgr.isScrollUp;
+            MouseMgr.isScrollUp = false;
+            MouseMgr.isScrollDown = false;
             if (up)
             {
                 if (_selectedIndex > 0)
@@ -471,6 +475,15 @@ public class LevelModOptions : LevelBase
             return true;
         }
 
+        // Middle click toggles Fast stepping from anywhere in the menu, the mouse equivalent of Accept on non-bool rows.
+        if (clickActive && MouseMgr.isMiddleClick)
+        {
+            MouseMgr.isMiddleClick = false;
+            _fast = !_fast;
+            PlaySelect();
+            return true;
+        }
+
         var mouse = MouseMgr.mLoc;
 
         // Mod row clicks switch mods.
@@ -479,7 +492,7 @@ public class LevelModOptions : LevelBase
             for (var t = 0; t < _modTabHitRects.Length && t < _modTabs.Count; t++)
             {
                 if (!PointInRect(mouse, _modTabHitRects[t])) continue;
-                player.menu.mouseInRect = true;
+                ConsumeClick(leftClick, rightClick);
                 if (t != _currentModIndex)
                 {
                     _currentModIndex = t;
@@ -500,7 +513,7 @@ public class LevelModOptions : LevelBase
             for (var t = 0; t < _catTabHitRects.Length && t < _catTabs.Count; t++)
             {
                 if (!PointInRect(mouse, _catTabHitRects[t])) continue;
-                player.menu.mouseInRect = true;
+                ConsumeClick(leftClick, rightClick);
                 if (t != _currentCatIndex)
                 {
                     _currentCatIndex = t;
@@ -520,7 +533,6 @@ public class LevelModOptions : LevelBase
             for (var t = 0; t < _catTabHitRects.Length && t < _catTabs.Count; t++)
             {
                 if (!PointInRect(mouse, _catTabHitRects[t])) continue;
-                player.menu.mouseInRect = true;
                 _tabFocus = TabFocus.Cats;
                 return false;
             }
@@ -532,7 +544,6 @@ public class LevelModOptions : LevelBase
             for (var t = 0; t < _modTabHitRects.Length && t < _modTabs.Count; t++)
             {
                 if (!PointInRect(mouse, _modTabHitRects[t])) continue;
-                player.menu.mouseInRect = true;
                 _tabFocus = TabFocus.Mods;
                 return false;
             }
@@ -543,20 +554,23 @@ public class LevelModOptions : LevelBase
         // Item hover / click.
         foreach (var hit in _itemHitRects.Where(hit => PointInRect(mouse, hit.Rect)))
         {
-            // Resting cursor over the list: do nothing, let keyboard/controller drive.
-            if (!moved && !leftClick && !rightClick) return false;
-
-            player.menu.mouseInRect = true;
-
-            // Moving the cursor selects the row underneath it.
-            if (moved && hit.Index != _selectedIndex)
+            switch (moved)
             {
-                SetSelected(hit.Index);
-                _colorCompIndex = -1;
-                PlaySelect();
+                // Resting cursor over the list: do nothing, let keyboard/controller drive.
+                case false when !leftClick && !rightClick:
+                    return false;
+                // Moving the cursor selects the row underneath it.
+                case true when hit.Index != _selectedIndex:
+                    SetSelected(hit.Index);
+                    _colorCompIndex = -1;
+                    PlaySelect();
+                    break;
             }
 
             if (!leftClick && !rightClick) return false; // hover only, no value change
+
+            // Any click from here on is acted upon, so consume the latched press: one press is one value change.
+            ConsumeClick(leftClick, rightClick);
 
             // A click acts on the clicked row: left = increase, right = decrease.
             if (hit.Index != _selectedIndex)
@@ -581,12 +595,23 @@ public class LevelModOptions : LevelBase
                 return true;
             }
 
-            // Colour picker: when a component is active (entered via Accept), click nudges it;
-            // otherwise behave like a normal value change.
-            if (IsColorString(entry) && _colorCompIndex != -1)
-                ModifyColorComponent(config, _colorCompIndex, leftClick);
+            // Color picker: a left click enters component mode (R, G, B, A, Off) like Accept while no component is active;
+            // once a component is active, clicks nudge it up or down. Other value types behave as a normal value change.
+            if (IsColorString(entry))
+            {
+                if (_colorCompIndex == -1)
+                {
+                    if (leftClick) _colorCompIndex = 0;
+                }
+                else
+                {
+                    ModifyColorComponent(config, _colorCompIndex, leftClick);
+                }
+            }
             else
+            {
                 ModifyValue(config, leftClick, _fast);
+            }
 
             GetActiveEntry(config).ConfigFile.Save();
             PlaySelect();
@@ -598,6 +623,14 @@ public class LevelModOptions : LevelBase
 
     private static bool PointInRect(Vector2 p, Rectangle r) =>
         p.X > r.X && p.X < r.Right && p.Y > r.Y && p.Y < r.Bottom;
+
+    // Consumes the latched click flags so a single physical press is acted on once, even when a frame runs several Updates.
+    // MouseMgr only clears them in EndDraw, which happens once per rendered frame, while the mouse is handled here in Update.
+    private static void ConsumeClick(bool left, bool right)
+    {
+        if (left) MouseMgr.isLeftClick = false;
+        if (right) MouseMgr.isRightClick = false;
+    }
 
     // The gamepad assigned to this menu's player (falls back to pad 0 for keyboard players), used when capturing controller combos.
     private GamePadState GetPlayerGamePad()
@@ -986,7 +1019,11 @@ public class LevelModOptions : LevelBase
         if (selectedKeybind)
             top.Append(useKeyboard ? "  |  \u02efTab\u02f0 On/Off" : "  |  \u02ef[y]\u02f0 On/Off");
         else if (selectedFloat)
-            top.Append($"  |  \u02ef{action}\u02f0 Fast: {(_fast ? "On" : "Off")}");
+        {
+            // Fast stepping also has a middle mouse toggle, which controller players do not have.
+            var fastKeys = useKeyboard ? $"\u02ef{action}\u02f0/\u02ef[mmb]\u02f0" : $"\u02ef{action}\u02f0";
+            top.Append($"  |  {fastKeys} Fast: {(_fast ? "On" : "Off")}");
+        }
         Text.DrawText(top, new Vector2(centerX, tipsY), Color.White, 0.6f * scale, 1, player, 1);
 
         // Line 2: back / tab (kept on their own line so the bar does not get too wide).
@@ -1021,7 +1058,7 @@ public class LevelModOptions : LevelBase
         var centerX = boxX + boxWidth / 2f;
         var y = startY;
         // Stop once the lines would run off the bottom of the screen.
-        foreach (var line in WrapText(desc, size, boxWidth - 80f * scale).TakeWhile(line => !(y > vpHeight - 10f * scale)))
+        foreach (var line in WrapText(desc, size, boxWidth - 80f * scale).TakeWhile(_ => !(y > vpHeight - 10f * scale)))
         {
             Text.DrawText(new StringBuilder(line), new Vector2(centerX, y), color, size, 1, player, 1);
             y += size * 40f;
