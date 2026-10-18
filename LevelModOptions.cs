@@ -233,7 +233,9 @@ public class LevelModOptions : LevelBase
         // Pure hover-select updates the selection but lets keyboard input continue.
         if (HandleMouseInput()) return;
 
-        // LeftShift / R2 switches to the previous mod tab, LeftCtrl / L2 switches to the next mod tab, from anywhere in the menu.
+        // Dodge (LeftShift / R2) and offhand (LeftCtrl / L2) switch mod tabs from anywhere in the menu.
+        // On the pad the triggers are sided: dodge is the right trigger (R2) and moves to the next tab, offhand is the left trigger (L2) and moves to the previous one.
+        // The keyboard combos share the same flags and keep their own left = previous, right = next direction (LeftShift / LeftCtrl).
         if (SaS2ModOptions.DodgeBlockSwitchMods.Value && _modTabs.Count > 1)
         {
             var mapping = player.inputProfile?.inputMapping;
@@ -243,7 +245,11 @@ public class LevelModOptions : LevelBase
                 var blockPressed = mapping[9].pressed && !mapping[9].prevPressed;
                 if (dodgePressed || blockPressed)
                 {
-                    SwitchMod(blockPressed ? 1 : -1);
+                    // Pad input is mirrored because the flags arrive with dodge on the right trigger; the keyboard combos keep LeftShift = previous and LeftCtrl = next.
+                    var dir = dodgePressed ? -1 : 1;
+                    if (!player.inputProfile.keyMouseEnable) dir = -dir;
+
+                    SwitchMod(dir);
                     PlaySelect();
                     return;
                 }
@@ -1035,7 +1041,7 @@ public class LevelModOptions : LevelBase
                 ? "  |  \u02ef[Z]/[X]\u02f0 Tab  |  \u02ef[Up]/[Dn]\u02f0 Row"
                 : "  |  \u02ef[lb]/[rb]\u02f0 Tab  |  \u02ef[lu]/[ld]\u02f0 Row");
             if (SaS2ModOptions.DodgeBlockSwitchMods.Value)
-                bottom.Append(useKeyboard ? "  |  \u02ef[Shift]/[Ctrl]\u02f0 Mod" : "  |  \u02ef[rt]/[lt]\u02f0 Mod");
+                bottom.Append(useKeyboard ? "  |  \u02ef[Shift]/[Ctrl]\u02f0 Mod" : "  |  \u02ef[lt]/[rt]\u02f0 Mod");
         }
 
         var line2Y = tipsY + 30f * scale;
