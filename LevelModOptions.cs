@@ -169,12 +169,22 @@ public class LevelModOptions : LevelBase
     private bool HasTabs => _modTabs.Count > 1 || _catTabs is { Count: > 1 };
 
     /// Switches to the next/previous mod and resets the category selection.
-    private void SwitchMod(int dir)
+    /// <paramref name="lastCategory"/> selects the last category when wrapping left.
+    private void SwitchMod(int dir, bool lastCategory = false)
     {
         _currentModIndex = (_currentModIndex + dir + _modTabs.Count) % _modTabs.Count;
         _currentCatIndex = 0;
         _lastModIndex = _currentModIndex;
         RefreshDisplayedConfigs();
+
+        if (lastCategory && _catTabs.Count > 1)
+        {
+            _currentCatIndex = _catTabs.Count - 1;
+            RefreshDisplayedConfigs();
+        }
+
+        RememberCategory();
+
         // The new mod may not have a category row; drop focus to the list in that case.
         if (_tabFocus == TabFocus.Cats && _catTabs.Count <= 1)
             _tabFocus = TabFocus.List;
@@ -188,8 +198,8 @@ public class LevelModOptions : LevelBase
             var next = _currentCatIndex + dir;
             if (next < 0 || next >= _catTabs.Count)
             {
-                // At the first/last category: wrap into the previous/next mod.
-                SwitchMod(dir);
+                // Wrapping left lands on the last category of the previous mod.
+                SwitchMod(dir, next < 0);
                 return;
             }
 
@@ -199,8 +209,9 @@ public class LevelModOptions : LevelBase
             return;
         }
 
-        // Single category: wrap into the next/previous mod.
-        SwitchMod(dir);
+        // Single category: wrap into the next/previous mod. Wrapping left lands on the
+        // previous mod's last category when that mod has categories.
+        SwitchMod(dir, dir < 0);
     }
 
     /// Records the current mod/category pair for the Remember Last Position feature.
@@ -232,6 +243,13 @@ public class LevelModOptions : LevelBase
         // Mouse navigation (player 0 only). Returns true when it consumes a discrete action (tab click, value click, scroll) so keyboard handling is skipped this frame.
         // Pure hover-select updates the selection but lets keyboard input continue.
         if (HandleMouseInput()) return;
+
+        // While a color channel is active, Up/Down changes the value and Left/Right selects the channel.
+        if (_colorCompIndex != -1)
+        {
+            HandleColorEditKeyboard();
+            return;
+        }
 
         // Dodge (LeftShift / R2) and offhand (LeftCtrl / L2) switch mod tabs from anywhere in the menu.
         // On the pad the triggers are sided: dodge is the right trigger (R2) and moves to the next tab, offhand is the left trigger (L2) and moves to the previous one.
@@ -269,7 +287,7 @@ public class LevelModOptions : LevelBase
 
             if (hoveringMods || (!hoveringCats && _tabFocus == TabFocus.Mods))
             {
-                SwitchMod(dir);
+                SwitchMod(dir, dir < 0);
                 PlaySelect();
                 return;
             }
@@ -282,11 +300,12 @@ public class LevelModOptions : LevelBase
             }
 
             // Nothing hovered and focus is on the list: cycle categories when there are several, otherwise cycle mods.
+            // Moving left lands on the previous mod's last category when it has categories.
 
             if (_catTabs.Count > 1)
                 CycleCategories(dir);
             else
-                SwitchMod(dir);
+                SwitchMod(dir, dir < 0);
             PlaySelect();
             return;
         }
@@ -397,23 +416,19 @@ public class LevelModOptions : LevelBase
             }
         }
 
-        // Color Picker: Accept cycles R -> G -> B -> A -> Off
-        if (player.keys.keyAccept && isColor)
+        // Color picker: Accept or Left/Right enters channel edit mode. Up/Down keeps navigating rows until it is active.
+        if (isColor && _colorCompIndex == -1 &&
+            (player.keys.keyAccept || player.keys.keyLeft || player.keys.keyRight))
         {
-            _colorCompIndex++;
-            if (_colorCompIndex > 3) _colorCompIndex = -1;
+            _colorCompIndex = 0;
+            _fast = false;
             PlayAccept();
             return;
         }
 
         if ((player.keys.keyLeft || player.keys.keyRight || isBool && player.keys.keyAccept) && !isKeybind)
         {
-            var right = player.keys.keyRight;
-            if (isColor && _colorCompIndex != -1)
-                ModifyColorComponent(config, _colorCompIndex, right);
-            else
-                ModifyValue(config, right, _fast);
-
+            ModifyValue(config, player.keys.keyRight, _fast);
             valueChanged = true;
         }
         else if (player.keys.keyAccept && !isColor && !isKeybind)
@@ -435,6 +450,59 @@ public class LevelModOptions : LevelBase
         }
     }
 
+    // Keyboard handling while a color channel is active.
+    private void HandleColorEditKeyboard()
+    {
+        if (_displayedConfigs is not { Count: > 0 } || _selectedIndex < 0 ||
+            _selectedIndex >= _displayedConfigs.Count)
+        {
+            _colorCompIndex = -1;
+            return;
+        }
+
+        var config = _displayedConfigs[_selectedIndex];
+        if (!IsColorString(GetActiveEntry(config)))
+        {
+            _colorCompIndex = -1;
+            return;
+        }
+
+        if (player.keys.keyCancel)
+        {
+            _colorCompIndex = -1;
+            PlayCancel();
+            return;
+        }
+
+        if (player.keys.keyXOption)
+        {
+            ResetOption(config);
+            PlaySelect();
+            return;
+        }
+
+        if (player.keys.keyAccept || player.keys.keyYOption)
+        {
+            _fast = !_fast;
+            PlaySelect();
+            return;
+        }
+
+        if (player.keys.keyLeft || player.keys.keyRight)
+        {
+            _colorCompIndex = (_colorCompIndex + (player.keys.keyRight ? 1 : 3)) % 4;
+            PlaySelect();
+            return;
+        }
+
+        if (player.keys.keyUp || player.keys.keyDown)
+        {
+            ModifyColorComponent(config, _colorCompIndex, player.keys.keyUp, _fast);
+            GetActiveEntry(config).ConfigFile.Save();
+            PlaySelect();
+        }
+    }
+
     // Mouse navigation for player 0. Reads MouseMgr public state and the hit-test rects recorded during the previous Draw().
     // Mirrors vanilla CheckMouseHover: hover only re-selects while the cursor is actually moving (MouseMgr.moveFrame > 0), so it never fights keyboard/controller navigation when the cursor is at rest.
     // Unlike vanilla queueClick, the MouseMgr click and wheel flags stay latched until EndDraw, which runs once per rendered frame while this handler runs once per Update.
@@ -449,6 +517,31 @@ public class LevelModOptions : LevelBase
         var clickActive = GameStateManager.activeFocus;
         var leftClick = clickActive && MouseMgr.isLeftClick;
         var rightClick = clickActive && MouseMgr.isRightClick;
+
+        // While a color channel is active, the wheel changes that channel instead of moving the selection.
+        if (_colorCompIndex != -1 && (MouseMgr.isScrollUp || MouseMgr.isScrollDown))
+        {
+            var up = MouseMgr.isScrollUp;
+            var down = MouseMgr.isScrollDown;
+            MouseMgr.isScrollUp = false;
+            MouseMgr.isScrollDown = false;
+            if (_displayedConfigs is { Count: > 0 } && _selectedIndex >= 0 &&
+                _selectedIndex < _displayedConfigs.Count)
+            {
+                var editConfig = _displayedConfigs[_selectedIndex];
+                if (IsColorString(GetActiveEntry(editConfig)))
+                {
+                    ModifyColorComponent(editConfig, _colorCompIndex, down, _fast);
+                    GetActiveEntry(editConfig).ConfigFile.Save();
+                    PlaySelect();
+                }
+                else
+                {
+                    _colorCompIndex = -1;
+                }
+            }
+            return true;
+        }
 
         // Scroll wheel moves the selection, like up/down. The wheel latch is consumed before moving so one notch steps once.
         if ((MouseMgr.isScrollUp || MouseMgr.isScrollDown) && _displayedConfigs.Count > 0)
@@ -601,17 +694,18 @@ public class LevelModOptions : LevelBase
                 return true;
             }
 
-            // Color picker: a left click enters component mode (R, G, B, A, Off) like Accept while no component is active;
-            // once a component is active, clicks nudge it up or down. Other value types behave as a normal value change.
+            // Color picker: a click enters channel mode and selects R. While a channel is active,
+            // left and right click nudge it up or down.
             if (IsColorString(entry))
             {
                 if (_colorCompIndex == -1)
                 {
-                    if (leftClick) _colorCompIndex = 0;
+                    _colorCompIndex = 0;
+                    _fast = false;
                 }
                 else
                 {
-                    ModifyColorComponent(config, _colorCompIndex, leftClick);
+                    ModifyColorComponent(config, _colorCompIndex, leftClick, _fast);
                 }
             }
             else
@@ -738,7 +832,7 @@ public class LevelModOptions : LevelBase
         }
     }
 
-    private void ModifyColorComponent(SaS2ModOptions.RegisteredConfig config, int comp, bool inc)
+    private void ModifyColorComponent(SaS2ModOptions.RegisteredConfig config, int comp, bool inc, bool fast)
     {
         var entry = GetActiveEntry(config);
         var parts = ((string)entry.BoxedValue).Split(',');
@@ -748,7 +842,8 @@ public class LevelModOptions : LevelBase
         {
             if (int.TryParse(parts[comp], out var v))
             {
-                v = Clamp(inc ? v + 5 : v - 5, 0, 255);
+                var step = fast ? 10 : 5;
+                v = Clamp(inc ? v + step : v - step, 0, 255);
                 parts[comp] = v.ToString();
             }
         }
@@ -756,7 +851,8 @@ public class LevelModOptions : LevelBase
         {
             if (float.TryParse(parts[comp], NumberStyles.Float, CultureInfo.InvariantCulture, out var v))
             {
-                v = (float)Math.Round(Clamp(inc ? v + 0.05f : v - 0.05f, 0f, 1f), 2);
+                var step = fast ? 0.1f : 0.05f;
+                v = (float)Math.Round(Clamp(inc ? v + step : v - step, 0f, 1f), 2);
                 parts[comp] = v.ToString(CultureInfo.InvariantCulture);
             }
         }
@@ -1018,30 +1114,51 @@ public class LevelModOptions : LevelBase
                             _selectedIndex < _displayedConfigs.Count &&
                             GetActiveEntry(_displayedConfigs[_selectedIndex]).SettingType == typeof(float);
 
-        // Line 1: edit / change / reset (/ enable toggle for keybinds, / fast stepping for floats).
+        var selectedColor = _displayedConfigs is { Count: > 0 } && _selectedIndex >= 0 &&
+                            _selectedIndex < _displayedConfigs.Count &&
+                            IsColorString(GetActiveEntry(_displayedConfigs[_selectedIndex]));
+        var colorEditing = selectedColor && _colorCompIndex != -1;
+
+        // Line 1: edit / change / reset (/ enable toggle for keybinds, / fast stepping for floats, / color channels).
         var top = new StringBuilder();
-        top.Append($"\u02ef{action}\u02f0 Cycle/Edit  |  \u02ef[ll]/[lr]\u02f0 Change  |  ");
-        top.Append(useKeyboard ? "\u02efBksp\u02f0 Reset" : "\u02ef[x]\u02f0 Reset");
-        if (selectedKeybind)
-            top.Append(useKeyboard ? "  |  \u02efTab\u02f0 On/Off" : "  |  \u02ef[y]\u02f0 On/Off");
-        else if (selectedFloat)
+        if (colorEditing)
         {
-            // Fast stepping also has a middle mouse toggle, which controller players do not have.
-            var fastKeys = useKeyboard ? $"\u02ef{action}\u02f0/\u02ef[mmb]\u02f0" : $"\u02ef{action}\u02f0";
-            top.Append($"  |  {fastKeys} Fast: {(_fast ? "On" : "Off")}");
+            top.Append("\u02ef[ll]/[lr]\u02f0 Channel  |  \u02ef[lu]/[ld]\u02f0 Value  |  ");
+            top.Append(useKeyboard ? $"\u02ef{action}\u02f0 Fast: " : "\u02ef[a]\u02f0 Fast: ");
+            top.Append(_fast ? "On" : "Off");
+        }
+        else
+        {
+            top.Append($"\u02ef{action}\u02f0 Cycle/Edit  |  \u02ef[ll]/[lr]\u02f0 Change  |  ");
+            top.Append(useKeyboard ? "\u02efBksp\u02f0 Reset" : "\u02ef[x]\u02f0 Reset");
+            if (selectedKeybind)
+                top.Append(useKeyboard ? "  |  \u02efTab\u02f0 On/Off" : "  |  \u02ef[y]\u02f0 On/Off");
+            else if (selectedFloat)
+            {
+                // Fast stepping also has a middle mouse toggle, which controller players do not have.
+                var fastKeys = useKeyboard ? $"\u02ef{action}\u02f0/\u02ef[mmb]\u02f0" : $"\u02ef{action}\u02f0";
+                top.Append($"  |  {fastKeys} Fast: {(_fast ? "On" : "Off")}");
+            }
         }
         Text.DrawText(top, new Vector2(centerX, tipsY), Color.White, 0.6f * scale, 1, player, 1);
 
         // Line 2: back / tab (kept on their own line so the bar does not get too wide).
         var bottom = new StringBuilder();
-        bottom.Append("\u02ef[b]\u02f0 Back");
-        if (HasTabs)
+        if (colorEditing)
         {
-            bottom.Append(useKeyboard
-                ? "  |  \u02ef[Z]/[X]\u02f0 Tab  |  \u02ef[Up]/[Dn]\u02f0 Row"
-                : "  |  \u02ef[lb]/[rb]\u02f0 Tab  |  \u02ef[lu]/[ld]\u02f0 Row");
-            if (SaS2ModOptions.DodgeBlockSwitchMods.Value)
-                bottom.Append(useKeyboard ? "  |  \u02ef[Shift]/[Ctrl]\u02f0 Mod" : "  |  \u02ef[lt]/[rt]\u02f0 Mod");
+            bottom.Append(useKeyboard ? "\u02efEsc\u02f0 Done" : "\u02ef[b]\u02f0 Done");
+        }
+        else
+        {
+            bottom.Append("\u02ef[b]\u02f0 Back");
+            if (HasTabs)
+            {
+                bottom.Append(useKeyboard
+                    ? "  |  \u02ef[Z]/[X]\u02f0 Tab  |  \u02ef[Up]/[Dn]\u02f0 Row"
+                    : "  |  \u02ef[lb]/[rb]\u02f0 Tab  |  \u02ef[lu]/[ld]\u02f0 Row");
+                if (SaS2ModOptions.DodgeBlockSwitchMods.Value)
+                    bottom.Append(useKeyboard ? "  |  \u02ef[Shift]/[Ctrl]\u02f0 Mod" : "  |  \u02ef[lt]/[rt]\u02f0 Mod");
+            }
         }
 
         var line2Y = tipsY + 30f * scale;
