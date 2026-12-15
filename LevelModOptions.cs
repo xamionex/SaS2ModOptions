@@ -41,7 +41,11 @@ public class LevelModOptions : LevelBase
     private TabFocus _tabFocus = TabFocus.Mods;
 
     private int _selectedIndex;
-    private float _scrollOffset;
+    private int _scrollIndex;
+    private int _visibleRows = 8;
+    private int _lastSelectedIndex = -1;
+    private int _edgeNextMs;
+    private bool _edgeScrolling;
     private readonly int _returnScreen;
     private int _currentPlayerId;
     private bool _fast;
@@ -73,9 +77,6 @@ public class LevelModOptions : LevelBase
     // Keybind capture state. Non-null while waiting for the user to press a key/button to rebind.
     private SaS2ModOptions.RegisteredConfig _rebindingConfig;
     private Keybind.Capture _rebindCapture;
-
-    // Dynamic sizing
-    private float _currentListVisibleHeight;
 
     // Mouse hit-test rects recorded during Draw() and consumed by the next Update().
     // Mouse input only applies to the player whose ID == 0 (see MouseMgr), matching vanilla.
@@ -161,7 +162,10 @@ public class LevelModOptions : LevelBase
         else
             _selectedIndex = 0;
 
-        _scrollOffset = 0f;
+        _scrollIndex = 0;
+        _lastSelectedIndex = -1;
+        _edgeNextMs = 0;
+        _edgeScrolling = false;
         _colorCompIndex = -1;
         _fast = false;
     }
@@ -511,14 +515,9 @@ public class LevelModOptions : LevelBase
     private bool HandleMouseInput()
     {
         // The mouse belongs to the keyboard player (ID 0) only, matching MouseMgr.
-        if (player.ID != 0 || !MouseMgr.isActive) return false;
+        if (player.ID != 0) return false;
 
-        var moved = MouseMgr.moveFrame > 0f;
-        var clickActive = GameStateManager.activeFocus;
-        var leftClick = clickActive && MouseMgr.isLeftClick;
-        var rightClick = clickActive && MouseMgr.isRightClick;
-
-        // While a color channel is active, the wheel changes that channel instead of moving the selection.
+        // While a color channel is active, the wheel changes that channel instead of scrolling the list.
         if (_colorCompIndex != -1 && (MouseMgr.isScrollUp || MouseMgr.isScrollDown))
         {
             var up = MouseMgr.isScrollUp;
@@ -543,36 +542,28 @@ public class LevelModOptions : LevelBase
             return true;
         }
 
-        // Scroll wheel moves the selection, like up/down. The wheel latch is consumed before moving so one notch steps once.
+        // Scroll wheel scrolls the list viewport instead of moving the selection.
         if ((MouseMgr.isScrollUp || MouseMgr.isScrollDown) && _displayedConfigs.Count > 0)
         {
             var up = MouseMgr.isScrollUp;
             MouseMgr.isScrollUp = false;
             MouseMgr.isScrollDown = false;
-            if (up)
-            {
-                if (_selectedIndex > 0)
-                    SetSelected(_selectedIndex - 1);
-                else if (SaS2ModOptions.WrapUp.Value)
-                    SetSelected(_displayedConfigs.Count - 1);
-                else
-                    return true;
-            }
-            else
-            {
-                if (_selectedIndex < _displayedConfigs.Count - 1)
-                    SetSelected(_selectedIndex + 1);
-                else if (SaS2ModOptions.WrapDown.Value)
-                    SetSelected(0);
-                else
-                    return true;
-            }
 
-            _colorCompIndex = -1;
-            PlaySelect();
-            EnsureVisible();
+            var rows = Math.Max(1, _visibleRows);
+            var maxScroll = Math.Max(0, _displayedConfigs.Count - rows);
+            _scrollIndex = Clamp(_scrollIndex + (up ? 1 : -1), 0, maxScroll);
+            _tabFocus = TabFocus.List;
+            _fast = false;
+            _edgeNextMs = unchecked(Environment.TickCount + 140);
             return true;
         }
+
+        if (!MouseMgr.isActive) return false;
+
+        var moved = MouseMgr.moveFrame > 0f;
+        var clickActive = GameStateManager.activeFocus;
+        var leftClick = clickActive && MouseMgr.isLeftClick;
+        var rightClick = clickActive && MouseMgr.isRightClick;
 
         // Middle click toggles Fast stepping from anywhere in the menu, the mouse equivalent of Accept on non-bool rows.
         if (clickActive && MouseMgr.isMiddleClick)
@@ -653,17 +644,24 @@ public class LevelModOptions : LevelBase
         // Item hover / click.
         foreach (var hit in _itemHitRects.Where(hit => PointInRect(mouse, hit.Rect)))
         {
-            switch (moved)
+            var hoverMoved = moved || _edgeScrolling;
+            switch (hoverMoved)
             {
                 // Resting cursor over the list: do nothing, let keyboard/controller drive.
                 case false when !leftClick && !rightClick:
                     return false;
-                // Moving the cursor selects the row underneath it.
+                // Moving the cursor, or edge scrolling rows under it, selects the row underneath.
                 case true when hit.Index != _selectedIndex:
                     SetSelected(hit.Index);
                     _colorCompIndex = -1;
                     PlaySelect();
                     break;
+            }
+
+            if (_colorCompIndex != -1 && hit.Index != _selectedIndex)
+            {
+                SetSelected(hit.Index);
+                _colorCompIndex = -1;
             }
 
             if (!leftClick && !rightClick) return false; // hover only, no value change
@@ -1029,7 +1027,6 @@ public class LevelModOptions : LevelBase
         base.Draw();
         var vp = Game1.Instance.GraphicsDevice.Viewport;
         var scale = Math.Max(0.5f, Math.Min(2f, SaS2ModOptions.MenuScale.Value));
-        _currentScale = scale;
         var boxWidth = vp.Width * 0.5f * scale;
         var boxHeight = vp.Height * 0.9f * scale;
 
@@ -1050,49 +1047,89 @@ public class LevelModOptions : LevelBase
         // Where the tips start.
         var tipsY = vp.Height * (1f + OldBoxHeightFactor * scale) * 0.5f + TipsOffsetY * scale;
 
-        // Config list area. A partly scrolled row can hang below the visible height by up to one item height, so that much is reserved on top of the bottom margin to keep every row clear of the tips.
+        // Config list area.
         _listX = boxX + 40f * scale;
         _listY = boxY + TopMargin * scale + usedTabHeight;
         _listWidth = boxWidth - 80f * scale;
-        var listVisibleHeight = Math.Max(0f, tipsY - (ItemHeight + BottomMargin) * scale - _listY);
-        _currentListVisibleHeight = listVisibleHeight;
+        var listHeight = Math.Max(0f, tipsY - (ItemHeight + BottomMargin) * scale - _listY);
+        var rowHeight = Math.Max(14f, ItemHeight * scale);
+        _visibleRows = Math.Max(1, (int)(listHeight / rowHeight));
 
-        var currentY = _listY - _scrollOffset;
-        var itemHeight = ItemHeight * scale;
+        if (_selectedIndex != _lastSelectedIndex)
+        {
+            _lastSelectedIndex = _selectedIndex;
+            EnsureVisible();
+        }
+
+        var maxScroll = Math.Max(0, _displayedConfigs.Count - _visibleRows);
+        _scrollIndex = Clamp(_scrollIndex, 0, maxScroll);
+
+        _edgeScrolling = false;
+        if (MouseMgr.isActive && _rebindingConfig == null && _colorCompIndex == -1 &&
+            _displayedConfigs.Count > _visibleRows)
+        {
+            var mouse = MouseMgr.mLoc;
+            if (mouse.X > _listX && mouse.X < _listX + _listWidth)
+            {
+                var band = Math.Max(16f, rowHeight * 1.5f);
+                var dir = 0;
+                if (mouse.Y >= _listY && mouse.Y <= _listY + band)
+                    dir = -1;
+                else if (mouse.Y >= _listY + listHeight - band && mouse.Y <= _listY + listHeight)
+                    dir = 1;
+
+                if (dir != 0)
+                {
+                    _edgeScrolling = true;
+                    var now = Environment.TickCount;
+                    if (unchecked(now - _edgeNextMs) >= 0)
+                    {
+                        _scrollIndex = Clamp(_scrollIndex + dir, 0, maxScroll);
+                        _edgeNextMs = unchecked(now + 140);
+                    }
+                }
+            }
+        }
+        if (!_edgeScrolling) _edgeNextMs = 0;
 
         // Rebuild the item hit-test table each frame for mouse hover/click.
         _itemHitRects.Clear();
+        var listWidth = _listWidth;
+        var showScrollbar = _displayedConfigs.Count > _visibleRows;
+        if (showScrollbar) listWidth -= Math.Max(3, (int)(5f * scale));
 
-        for (var i = 0; i < _displayedConfigs.Count; i++)
+        for (var i = _scrollIndex; i < _displayedConfigs.Count && i < _scrollIndex + _visibleRows; i++)
         {
             var cfg = _displayedConfigs[i];
             var selected = i == _selectedIndex;
+            var rowY = _listY + (i - _scrollIndex) * rowHeight;
+            var row = new Rectangle((int)_listX, (int)rowY, (int)listWidth, (int)rowHeight);
+            _itemHitRects.Add(new ItemHit { Index = i, Rect = row });
 
-            // Config row
-            if (currentY + itemHeight > _listY && currentY < _listY + listVisibleHeight)
-            {
-                _itemHitRects.Add(new ItemHit
-                {
-                    Index = i,
-                    Rect = new Rectangle((int)_listX, (int)currentY, (int)_listWidth, (int)itemHeight)
-                });
+            if (selected)
+                UIRender.DrawRect(row, 0.2f, 3, 1f, 1f, UIRender.interfaceTex);
 
-                if (selected)
-                    UIRender.DrawRect(new Rectangle((int)_listX, (int)currentY, (int)_listWidth, (int)itemHeight), 0.2f,
-                        3, 1f, 1f, UIRender.interfaceTex);
+            var textColor = selected ? Color.Yellow : Color.White;
+            var textY = rowY + rowHeight * 0.75f;
 
-                var textColor = selected ? Color.Yellow : Color.White;
-                var textY = currentY + itemHeight * 0.75f;
+            Text.DrawText(new StringBuilder(cfg.DisplayName), new Vector2(_listX + 10 * scale, textY), textColor,
+                0.7f * scale, 0);
 
-                Text.DrawText(new StringBuilder(cfg.DisplayName), new Vector2(_listX + 10 * scale, textY), textColor,
-                    0.7f * scale, 0);
+            var valStr = FormatValue(cfg, selected);
+            Text.DrawText(new StringBuilder(valStr), new Vector2(_listX + listWidth - ValueWidth * scale, textY),
+                textColor, 0.7f * scale, 0);
+        }
 
-                var valStr = FormatValue(cfg, selected);
-                Text.DrawText(new StringBuilder(valStr), new Vector2(_listX + _listWidth - ValueWidth * scale, textY),
-                    textColor, 0.7f * scale, 0);
-            }
-
-            currentY += itemHeight;
+        if (showScrollbar && _displayedConfigs.Count > 0)
+        {
+            var trackX = (int)(_listX + _listWidth - Math.Max(2, (int)(3f * scale)));
+            var thumbHeight = Math.Max((int)(8f * scale),
+                (int)(listHeight * _visibleRows / _displayedConfigs.Count));
+            var remaining = Math.Max(1, _displayedConfigs.Count - _visibleRows);
+            var thumbY = (int)_listY + (int)((listHeight - thumbHeight) * _scrollIndex / remaining);
+            SpriteTools.sprite.Draw(Game1.nullTex,
+                new Rectangle(trackX, thumbY, Math.Max(2, (int)(2f * scale)), thumbHeight),
+                new Color(1f, 1f, 1f, 0.35f));
         }
 
         DrawHelpBar(boxX, boxWidth, tipsY, vp.Height, scale);
@@ -1279,9 +1316,6 @@ public class LevelModOptions : LevelBase
     }
 
     // Scrolling helpers
-    private float _currentScale = 1f;
-    private float GetItemY(int index) => index * ItemHeight * _currentScale;
-
     /// Sets the selected option and records it for the Remember Last Position feature.
     private void SetSelected(int index)
     {
@@ -1295,21 +1329,20 @@ public class LevelModOptions : LevelBase
 
     private void EnsureVisible()
     {
-        if (_displayedConfigs.Count == 0) return;
+        if (_displayedConfigs.Count == 0)
+        {
+            _scrollIndex = 0;
+            return;
+        }
 
-        var itemTop = GetItemY(_selectedIndex);
-        var itemBottom = itemTop + ItemHeight * _currentScale;
+        var rows = Math.Max(1, _visibleRows);
+        if (_selectedIndex < _scrollIndex)
+            _scrollIndex = _selectedIndex;
+        if (_selectedIndex >= _scrollIndex + rows)
+            _scrollIndex = _selectedIndex - rows + 1;
 
-        // Use the visible area that was computed during the last Draw()
-        var visibleTop = _scrollOffset;
-        var visibleBottom = _scrollOffset + _currentListVisibleHeight;
-
-        if (itemTop < visibleTop)
-            _scrollOffset = itemTop;
-        else if (itemBottom > visibleBottom)
-            _scrollOffset = itemBottom - _currentListVisibleHeight;
-
-        _scrollOffset = Math.Max(0f, _scrollOffset);
+        var maxScroll = Math.Max(0, _displayedConfigs.Count - rows);
+        _scrollIndex = Clamp(_scrollIndex, 0, maxScroll);
     }
 
     private new void PlaySelect() => AccessTools.Method(typeof(LevelBase), "PlaySelect")?.Invoke(this, null);
