@@ -20,6 +20,7 @@ public class SaS2ModOptions : BasePlugin
     internal static ConfigEntry<bool> WrapUp;
     internal static ConfigEntry<bool> RememberLastPosition;
     internal static ConfigEntry<bool> DodgeBlockSwitchMods;
+    internal static Keybind SwitchModKeyBind;
     internal static ConfigEntry<float> MenuScale;
     private Harmony _harmony;
     private FileSystemWatcher _configWatcher;
@@ -37,6 +38,8 @@ public class SaS2ModOptions : BasePlugin
             "When on, reopening the menu restores the last selected mod, category and option.");
         DodgeBlockSwitchMods = Config.Bind("Navigation", "DodgeBlockSwitchMods", true,
             "When on, Dodge (LeftShift / R2) switches to the previous mod tab and Block (LeftCtrl / L2) switches to the next mod tab.");
+        var switchModKey = Config.Bind("Navigation", "SwitchModKey", "None|None|0|0|1",
+            "Extra key or button that switches to the next mod tab.");
         MenuScale = Config.Bind("Appearance", "MenuScale", 1.0f,
             "Scales the Mod Options menu. 1.0 = default size.");
 
@@ -44,6 +47,8 @@ public class SaS2ModOptions : BasePlugin
         RegisterConfig(WrapUp, "Mod Options", "Navigation", "Wrap Around When Going Up", 2);
         RegisterConfig(RememberLastPosition, "Mod Options", "Navigation", "Remember Last Position", 3);
         RegisterConfig(DodgeBlockSwitchMods, "Mod Options", "Navigation", "Dodge/Block Switch Mods", 4);
+        RegisterKeybind(switchModKey, "Mod Options", "Navigation", "Switch Mod Tab", 5);
+        SwitchModKeyBind = RegisteredConfigs[RegisteredConfigs.Count - 1].Keybind;
         RegisterConfig(MenuScale, "Mod Options", "Appearance", "Menu Scale", 1);
 
         var configDirectory = Path.GetDirectoryName(Config.ConfigFilePath);

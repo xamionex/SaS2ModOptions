@@ -77,6 +77,7 @@ public class LevelModOptions : LevelBase
     // Keybind capture state. Non-null while waiting for the user to press a key/button to rebind.
     private SaS2ModOptions.RegisteredConfig _rebindingConfig;
     private Keybind.Capture _rebindCapture;
+    private bool _switchHeld;
 
     // Mouse hit-test rects recorded during Draw() and consumed by the next Update().
     // Mouse input only applies to the player whose ID == 0 (see MouseMgr), matching vanilla.
@@ -253,6 +254,20 @@ public class LevelModOptions : LevelBase
         {
             HandleColorEditKeyboard();
             return;
+        }
+
+        var switchKey = SaS2ModOptions.SwitchModKeyBind;
+        if (switchKey != null && _modTabs.Count > 1)
+        {
+            var held = switchKey.Held(GlobalInputMgr.ks, GetPlayerGamePad());
+            var justPressed = held && !_switchHeld;
+            _switchHeld = held;
+            if (justPressed)
+            {
+                SwitchMod(1);
+                PlaySelect();
+                return;
+            }
         }
 
         // Dodge (LeftShift / R2) and offhand (LeftCtrl / L2) switch mod tabs from anywhere in the menu.
