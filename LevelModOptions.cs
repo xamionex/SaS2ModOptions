@@ -66,6 +66,17 @@ public class LevelModOptions : LevelBase
     private const float OldBoxHeightFactor = 0.7f;
     private const float TipsOffsetY = 25f;
 
+    private const float BoxHeightFactor = 0.9f;
+    private const float BoxOffsetY = 45f; // moves the box down so it covers the tips
+    private const float ScreenMargin = 8f; // space kept between the box and the top and bottom screen edges
+    private const int MinVisibleRows = 3; // menu scales above 1 are reduced until this many options fit
+
+    // Cached result of FitScale and the inputs it was computed for
+    private float _fitScale;
+    private float _fitRequested;
+    private int _fitWidth;
+    private int _fitHeight;
+
     private float _listX;
     private float _listY;
     private float _listWidth;
@@ -892,7 +903,7 @@ public class LevelModOptions : LevelBase
     /// Draws the two tab rows (mods on top, the selected mod's categories below) and returns the total height used.
     /// Each row wraps onto multiple lines when needed.
     /// The category row is skipped entirely when the selected mod has only one category.
-    private float LayoutAndDrawTabs(float boxX, float boxY, float boxWidth, bool draw, float scale = 1f)
+    private float LayoutAndDrawTabs(float boxX, float boxY, float boxWidth, float scale = 1f)
     {
         if (!HasTabs) return 0f;
 
@@ -900,25 +911,15 @@ public class LevelModOptions : LevelBase
         var tabH = (TabBarHeight - 6f) * scale;
 
         // Pre-measure each tab width
-        var modWidths = new float[_modTabs.Count];
-        for (var t = 0; t < _modTabs.Count; t++)
-            modWidths[t] = Math.Min(boxWidth,
-                Text.GetStringSpace(new StringBuilder(_modTabs[t]), 0.65f * scale, player, 1) + TabPadX * 2f * scale);
-
+        var modWidths = MeasureTabs(_modTabs, boxWidth, scale);
         var showCatRow = _catTabs.Count > 1;
-        var catWidths = new float[showCatRow ? _catTabs.Count : 0];
-        for (var t = 0; t < catWidths.Length; t++)
-            catWidths[t] = Math.Min(boxWidth,
-                Text.GetStringSpace(new StringBuilder(_catTabs[t]), 0.65f * scale, player, 1) + TabPadX * 2f * scale);
+        var catWidths = showCatRow ? MeasureTabs(_catTabs, boxWidth, scale) : [];
 
         // Build rows
         var modRows = BuildTabRows(modWidths, boxWidth);
         var catRows = showCatRow ? BuildTabRows(catWidths, boxWidth) : [];
 
-        var totalTabHeight = (modRows.Count + catRows.Count) * TabBarHeight * scale
-                             + (catRows.Count > 0 ? TabDividerHeight * scale : 0f);
-
-        if (!draw) return totalTabHeight;
+        var totalTabHeight = TabsHeight(modRows.Count, catRows.Count, scale);
 
         // (Re)build the tab hit-test tables for mouse clicks.
         if (_modTabHitRects == null || _modTabHitRects.Length != _modTabs.Count)
@@ -986,6 +987,66 @@ public class LevelModOptions : LevelBase
     private const float TabGap = 2f;
     private const float TabDividerHeight = 10f;
 
+    /// Width of each tab, limited to the box width.
+    private float[] MeasureTabs(List<string> tabs, float boxWidth, float scale) =>
+    [
+        .. tabs.Select(tab => Math.Min(boxWidth,
+            Text.GetStringSpace(new StringBuilder(tab), 0.65f * scale, player, 1) + TabPadX * 2f * scale))
+    ];
+
+    private static float TabsHeight(int modRows, int catRows, float scale) =>
+        (modRows + catRows) * TabBarHeight * scale + (catRows > 0 ? TabDividerHeight * scale : 0f);
+
+    /// Vertical placement of the box and the control tips, kept inside the screen.
+    private static void GetVerticalLayout(float vpHeight, float scale, out float top, out float bottom,
+        out float tipsY)
+    {
+        var halfHeight = vpHeight * BoxHeightFactor * scale / 2f;
+        var maxBottom = vpHeight - ScreenMargin;
+        top = Math.Max(ScreenMargin, vpHeight / 2f - halfHeight + BoxOffsetY);
+        bottom = Math.Min(maxBottom, vpHeight / 2f + halfHeight + BoxOffsetY);
+
+        // Below the tips there is always at least the space they have at scale 1, scaled up with the text.
+        var defaultBottom = Math.Min(maxBottom, vpHeight * (1f + BoxHeightFactor) / 2f + BoxOffsetY);
+        var defaultTipsY = vpHeight * (1f + OldBoxHeightFactor) / 2f + TipsOffsetY;
+        tipsY = Math.Min(vpHeight * (1f + OldBoxHeightFactor * scale) / 2f + TipsOffsetY * scale,
+            bottom - (defaultBottom - defaultTipsY) * scale);
+    }
+
+    private static float GetListHeight(float tipsY, float listY, float scale) =>
+        Math.Max(0f, tipsY - (ItemHeight + BottomMargin) * scale - listY);
+
+    /// Largest menu scale up to the requested one that still leaves room for a few options.
+    /// Uses the mod with the most tab rows so the menu does not change size when switching mods.
+    private float FitScale(float requested, int vpWidth, int vpHeight)
+    {
+        if (requested <= 1f) return requested;
+        if (_fitRequested == requested && _fitWidth == vpWidth && _fitHeight == vpHeight) return _fitScale;
+
+        var categories = _modTabs
+            .Select(mod => _allConfigs.Where(c => c.ModName == mod).Select(c => c.Category).Distinct().ToList())
+            .Where(cats => cats.Count > 1).ToList();
+
+        var scale = requested;
+        while (scale > 1f)
+        {
+            var boxWidth = vpWidth * 0.5f * scale;
+            var modRows = BuildTabRows(MeasureTabs(_modTabs, boxWidth, scale), boxWidth).Count;
+            var catRows = categories.Select(cats => BuildTabRows(MeasureTabs(cats, boxWidth, scale), boxWidth).Count)
+                .DefaultIfEmpty(0).Max();
+            GetVerticalLayout(vpHeight, scale, out var top, out _, out var tipsY);
+            var listY = top + TopMargin * scale + TabsHeight(modRows, catRows, scale);
+            if (GetListHeight(tipsY, listY, scale) >= MinVisibleRows * ItemHeight * scale) break;
+            scale = Math.Max(1f, scale - 0.05f);
+        }
+
+        _fitRequested = requested;
+        _fitWidth = vpWidth;
+        _fitHeight = vpHeight;
+        _fitScale = scale;
+        return scale;
+    }
+
     /// Builds the list of rows that fit inside boxWidth, each row a list of tab indices.
     private static List<List<int>> BuildTabRows(float[] tabWidths, float boxWidth)
     {
@@ -1043,32 +1104,30 @@ public class LevelModOptions : LevelBase
     {
         base.Draw();
         var vp = Game1.Instance.GraphicsDevice.Viewport;
-        var scale = Math.Max(0.5f, Math.Min(2f, SaS2ModOptions.MenuScale.Value));
+        var scale = FitScale(Clamp(SaS2ModOptions.MenuScale.Value, 0.5f, 2f), vp.Width, vp.Height);
         var boxWidth = vp.Width * 0.5f * scale;
-        var boxHeight = vp.Height * 0.9f * scale;
+        GetVerticalLayout(vp.Height, scale, out var boxY, out var boxBottom, out var tipsY);
+        var boxHeight = boxBottom - boxY;
 
         // Always assume local coop; menu takes place in respective player's side
+        // Above scale 1 the second player's box grows to the left instead of running off the right edge.
         var margin = boxWidth * 0.025f;
         var isMainPlayer = player.ID == GameSessionMgr.gameSession.mainPlayerIdx;
-        var boxX = isMainPlayer ? 0f - margin : vp.Width * 0.5f + margin;
-        const float boxYOffset = 30f; // To cover the tips
-        var boxY = (vp.Height - boxHeight) / 2f;
-        boxY += boxYOffset * 1.5f; // For full tips coverage
+        var boxX = isMainPlayer
+            ? 0f - margin
+            : Math.Min(vp.Width * 0.5f + margin, vp.Width + margin - boxWidth);
 
         UIRender.DrawRect(new Rectangle((int)boxX, (int)boxY, (int)boxWidth, (int)boxHeight), 0.85f, 0, 1f, 1f,
             UIRender.interfaceTex);
 
         // Draw tabs
-        var usedTabHeight = LayoutAndDrawTabs(boxX, boxY, boxWidth, true, scale);
-
-        // Where the tips start.
-        var tipsY = vp.Height * (1f + OldBoxHeightFactor * scale) * 0.5f + TipsOffsetY * scale;
+        var usedTabHeight = LayoutAndDrawTabs(boxX, boxY, boxWidth, scale);
 
         // Config list area.
         _listX = boxX + 40f * scale;
         _listY = boxY + TopMargin * scale + usedTabHeight;
         _listWidth = boxWidth - 80f * scale;
-        var listHeight = Math.Max(0f, tipsY - (ItemHeight + BottomMargin) * scale - _listY);
+        var listHeight = GetListHeight(tipsY, _listY, scale);
         var rowHeight = Math.Max(14f, ItemHeight * scale);
         _visibleRows = Math.Max(1, (int)(listHeight / rowHeight));
 
