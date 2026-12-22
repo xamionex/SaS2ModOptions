@@ -70,6 +70,7 @@ public class LevelModOptions : LevelBase
     private float _listY;
     private float _listWidth;
     private const float ValueWidth = 240f;
+    private const float MaxValueWidthFactor = 0.42f;
 
     // Color Editing State
     private int _colorCompIndex = -1; // -1 = none, 0=R, 1=G, 2=B, 3=A
@@ -901,14 +902,14 @@ public class LevelModOptions : LevelBase
         // Pre-measure each tab width
         var modWidths = new float[_modTabs.Count];
         for (var t = 0; t < _modTabs.Count; t++)
-            modWidths[t] = Text.GetStringSpace(new StringBuilder(_modTabs[t]), 0.65f * scale, player, 1) +
-                           TabPadX * 2f * scale;
+            modWidths[t] = Math.Min(boxWidth,
+                Text.GetStringSpace(new StringBuilder(_modTabs[t]), 0.65f * scale, player, 1) + TabPadX * 2f * scale);
 
         var showCatRow = _catTabs.Count > 1;
         var catWidths = new float[showCatRow ? _catTabs.Count : 0];
         for (var t = 0; t < catWidths.Length; t++)
-            catWidths[t] = Text.GetStringSpace(new StringBuilder(_catTabs[t]), 0.65f * scale, player, 1) +
-                           TabPadX * 2f * scale;
+            catWidths[t] = Math.Min(boxWidth,
+                Text.GetStringSpace(new StringBuilder(_catTabs[t]), 0.65f * scale, player, 1) + TabPadX * 2f * scale);
 
         // Build rows
         var modRows = BuildTabRows(modWidths, boxWidth);
@@ -1014,26 +1015,27 @@ public class LevelModOptions : LevelBase
     private static void DrawTab(Rectangle rect, string label, bool focused, bool selected, float scale = 1f)
     {
         var textSize = 0.65f * scale;
+        var maxWidth = rect.Width - TabPadX * scale;
         if (focused)
         {
             UIRender.DrawRect(rect, 0.35f, 3, 1f, 1f, UIRender.interfaceTex);
-            Text.DrawText(new StringBuilder(label),
+            DrawFittedText(new StringBuilder(label),
                 new Vector2(rect.X + rect.Width / 2f, rect.Y + rect.Height * 0.72f),
-                Color.Yellow, textSize, 1);
+                Color.Yellow, textSize, 1, maxWidth);
         }
         else if (selected)
         {
             UIRender.DrawRect(rect, 0.25f, 0, 1f, 1f, UIRender.interfaceTex);
-            Text.DrawText(new StringBuilder(label),
+            DrawFittedText(new StringBuilder(label),
                 new Vector2(rect.X + rect.Width / 2f, rect.Y + rect.Height * 0.72f),
-                Color.Yellow, textSize, 1);
+                Color.Yellow, textSize, 1, maxWidth);
         }
         else
         {
             UIRender.DrawRect(rect, 0.15f, 0, 1f, 1f, UIRender.interfaceTex);
-            Text.DrawText(new StringBuilder(label),
+            DrawFittedText(new StringBuilder(label),
                 new Vector2(rect.X + rect.Width / 2f, rect.Y + rect.Height * 0.72f),
-                new Color(0.7f, 0.7f, 0.7f, 1f), textSize, 1);
+                new Color(0.7f, 0.7f, 0.7f, 1f), textSize, 1, maxWidth);
         }
     }
 
@@ -1113,6 +1115,11 @@ public class LevelModOptions : LevelBase
         var showScrollbar = _displayedConfigs.Count > _visibleRows;
         if (showScrollbar) listWidth -= Math.Max(3, (int)(5f * scale));
 
+        // The value column is capped so names keep most of the row on narrow screens.
+        var valueWidth = Math.Min(ValueWidth * scale, listWidth * MaxValueWidthFactor);
+        var valueX = _listX + listWidth - valueWidth;
+        var nameX = _listX + 10f * scale;
+
         for (var i = _scrollIndex; i < _displayedConfigs.Count && i < _scrollIndex + _visibleRows; i++)
         {
             var cfg = _displayedConfigs[i];
@@ -1127,12 +1134,12 @@ public class LevelModOptions : LevelBase
             var textColor = selected ? Color.Yellow : Color.White;
             var textY = rowY + rowHeight * 0.75f;
 
-            Text.DrawText(new StringBuilder(cfg.DisplayName), new Vector2(_listX + 10 * scale, textY), textColor,
-                0.7f * scale, 0);
+            DrawFittedText(new StringBuilder(cfg.DisplayName), new Vector2(nameX, textY), textColor,
+                0.7f * scale, 0, valueX - nameX - 10f * scale);
 
             var valStr = FormatValue(cfg, selected);
-            Text.DrawText(new StringBuilder(valStr), new Vector2(_listX + listWidth - ValueWidth * scale, textY),
-                textColor, 0.7f * scale, 0);
+            DrawFittedText(new StringBuilder(valStr), new Vector2(valueX, textY), textColor, 0.7f * scale, 0,
+                valueWidth - 8f * scale);
         }
 
         if (showScrollbar && _displayedConfigs.Count > 0)
@@ -1154,8 +1161,10 @@ public class LevelModOptions : LevelBase
     private void DrawHelpBar(float boxX, float boxWidth, float tipsY, float vpHeight, float scale = 1f)
     {
         var useKeyboard = player.inputProfile.keyMouseEnable;
-        var action = useKeyboard ? "[Space]" : "[a]";
+        // The game measures any literal '[' as a fixed-width icon, so plain key names are written without brackets to keep the fitting exact.
+        var action = useKeyboard ? "Space" : "[a]";
         var centerX = boxX + boxWidth / 2f;
+        var maxWidth = boxWidth - 40f * scale;
 
         var selectedKeybind = _displayedConfigs is { Count: > 0 } && _selectedIndex >= 0 &&
                               _selectedIndex < _displayedConfigs.Count &&
@@ -1188,11 +1197,11 @@ public class LevelModOptions : LevelBase
             else if (selectedFloat)
             {
                 // Fast stepping also has a middle mouse toggle, which controller players do not have.
-                var fastKeys = useKeyboard ? $"\u02ef{action}\u02f0/\u02ef[mmb]\u02f0" : $"\u02ef{action}\u02f0";
+                var fastKeys = useKeyboard ? $"\u02ef{action}\u02f0/\u02efMMB\u02f0" : $"\u02ef{action}\u02f0";
                 top.Append($"  |  {fastKeys} Fast: {(_fast ? "On" : "Off")}");
             }
         }
-        Text.DrawText(top, new Vector2(centerX, tipsY), Color.White, 0.6f * scale, 1, player, 1);
+        DrawFittedText(top, new Vector2(centerX, tipsY), Color.White, 0.6f * scale, 1, maxWidth, player, 1);
 
         // Line 2: back / tab (kept on their own line so the bar does not get too wide).
         var bottom = new StringBuilder();
@@ -1206,15 +1215,15 @@ public class LevelModOptions : LevelBase
             if (HasTabs)
             {
                 bottom.Append(useKeyboard
-                    ? "  |  \u02ef[Z]/[X]\u02f0 Tab  |  \u02ef[Up]/[Dn]\u02f0 Row"
+                    ? "  |  \u02efZ/X\u02f0 Tab  |  \u02efUp/Dn\u02f0 Row"
                     : "  |  \u02ef[lb]/[rb]\u02f0 Tab  |  \u02ef[lu]/[ld]\u02f0 Row");
                 if (SaS2ModOptions.DodgeBlockSwitchMods.Value)
-                    bottom.Append(useKeyboard ? "  |  \u02ef[Shift]/[Ctrl]\u02f0 Mod" : "  |  \u02ef[lt]/[rt]\u02f0 Mod");
+                    bottom.Append(useKeyboard ? "  |  \u02efShift/Ctrl\u02f0 Mod" : "  |  \u02ef[lt]/[rt]\u02f0 Mod");
             }
         }
 
         var line2Y = tipsY + 30f * scale;
-        Text.DrawText(bottom, new Vector2(centerX, line2Y), Color.White, 0.6f * scale, 1, player, 1);
+        DrawFittedText(bottom, new Vector2(centerX, line2Y), Color.White, 0.6f * scale, 1, maxWidth, player, 1);
 
         DrawSelectedDescription(boxX, boxWidth, line2Y + 30f * scale, vpHeight, scale);
     }
@@ -1284,6 +1293,16 @@ public class LevelModOptions : LevelBase
         }
 
         return lines;
+    }
+
+    // Draws text squeezed horizontally to fit maxWidth, text that already fits keeps its normal width.
+    // The game's width-limited DrawText uses a different glyph origin than the plain one and does not pick the font texture, so both are corrected here.
+    private static void DrawFittedText(StringBuilder text, Vector2 position, Color color, float size, int align,
+        float maxWidth, Player plr = null, int replaceIcons = 0)
+    {
+        Text.texture = ConfigMgr.accessiblefont ? Text.textAccessibleTex : Text.textTex;
+        var origin = position - new Vector2(8f, 16f) * (size * 0.8f);
+        Text.DrawText(text, origin, color, size, align, Math.Max(1f, maxWidth), plr, replaceIcons, false, false);
     }
 
     // Width of a string as DrawText renders it at the same size (DrawText scales glyphs by 0.8 internally).
