@@ -165,7 +165,7 @@ public class LevelModOptions : LevelBase
         }
 
         var cat = _catTabs[_currentCatIndex];
-        _displayedConfigs = [.. _allConfigs.Where(c => c.ModName == mod && c.Category == cat)];
+        _displayedConfigs = [.. _allConfigs.Where(c => c.ModName == mod && c.Category == cat && c.IsVisible)];
 
         // Restore the last selected option for this category when remembering is on.
         var catKey = mod + "/" + cat;
@@ -181,6 +181,27 @@ public class LevelModOptions : LevelBase
         _edgeScrolling = false;
         _colorCompIndex = -1;
         _fast = false;
+    }
+
+    /// Applies button rows that were shown or hidden while the menu is open, keeping the same row selected.
+    private void RefreshVisibleRows()
+    {
+        if (_modTabs.Count == 0 || _catTabs.Count == 0) return;
+
+        var mod = _modTabs[_currentModIndex];
+        var cat = _catTabs[_currentCatIndex];
+        List<SaS2ModOptions.RegisteredConfig> rows =
+            [.. _allConfigs.Where(c => c.ModName == mod && c.Category == cat && c.IsVisible)];
+        if (rows.SequenceEqual(_displayedConfigs)) return;
+
+        var selected = _selectedIndex < _displayedConfigs.Count ? _displayedConfigs[_selectedIndex] : null;
+        _displayedConfigs = rows;
+        // The recorded rects belong to the old rows, the next Draw records them again.
+        _itemHitRects.Clear();
+        _colorCompIndex = -1;
+        var index = rows.IndexOf(selected);
+        SetSelected(index >= 0 ? index : Clamp(_selectedIndex, 0, Math.Max(0, rows.Count - 1)));
+        EnsureVisible();
     }
 
     private bool HasTabs => _modTabs.Count > 1 || _catTabs is { Count: > 1 };
@@ -256,6 +277,8 @@ public class LevelModOptions : LevelBase
             HandleRebindCapture();
             return;
         }
+
+        RefreshVisibleRows();
 
         // Mouse navigation (player 0 only). Returns true when it consumes a discrete action (tab click, value click, scroll) so keyboard handling is skipped this frame.
         // Pure hover-select updates the selection but lets keyboard input continue.
@@ -415,7 +438,30 @@ public class LevelModOptions : LevelBase
             return;
         }
 
+        // Every row of the category can be hidden, only leaving the menu is possible then.
+        if (_displayedConfigs.Count == 0)
+        {
+            if (player.keys.keyCancel) Close();
+            return;
+        }
+
         var config = _displayedConfigs[_selectedIndex];
+
+        if (config.Action != null)
+        {
+            if (player.keys.keyAccept)
+            {
+                PlayAccept();
+                config.Action.Activate();
+            }
+            else if (player.keys.keyCancel)
+            {
+                Close();
+            }
+
+            return;
+        }
+
         var activeEntry = GetActiveEntry(config);
         var isColor = IsColorString(activeEntry);
         var isBool = IsBool(activeEntry);
@@ -473,12 +519,14 @@ public class LevelModOptions : LevelBase
             PlaySelect();
         }
 
-        if (player.keys.keyCancel)
-        {
-            PlayCancel();
-            Deactivate();
-            player.menu.GetLevelByScreen(_returnScreen).Activate();
-        }
+        if (player.keys.keyCancel) Close();
+    }
+
+    private void Close()
+    {
+        PlayCancel();
+        Deactivate();
+        player.menu.GetLevelByScreen(_returnScreen).Activate();
     }
 
     // Keyboard handling while a color channel is active.
@@ -704,6 +752,14 @@ public class LevelModOptions : LevelBase
             }
 
             var config = _displayedConfigs[_selectedIndex];
+            if (config.Action != null)
+            {
+                if (!leftClick) return true;
+                PlayAccept();
+                config.Action.Activate();
+                return true;
+            }
+
             var entry = GetActiveEntry(config);
 
             // Keybind: left click enters capture mode; right click resets to default.
@@ -896,7 +952,7 @@ public class LevelModOptions : LevelBase
     }
 
     private static bool IsColorString(ConfigEntryBase entry) =>
-        entry.SettingType == typeof(string) && ((string)entry.BoxedValue)?.Split(',').Length == 4;
+        entry?.SettingType == typeof(string) && ((string)entry.BoxedValue)?.Split(',').Length == 4;
 
     private static bool IsBool(ConfigEntryBase entry) => entry.SettingType == typeof(bool);
 
@@ -1232,7 +1288,10 @@ public class LevelModOptions : LevelBase
         // Fast stepping only applies to float options (Accept toggles it).
         var selectedFloat = _displayedConfigs is { Count: > 0 } && _selectedIndex >= 0 &&
                             _selectedIndex < _displayedConfigs.Count &&
-                            GetActiveEntry(_displayedConfigs[_selectedIndex]).SettingType == typeof(float);
+                            GetActiveEntry(_displayedConfigs[_selectedIndex])?.SettingType == typeof(float);
+        var selectedAction = _displayedConfigs is { Count: > 0 } && _selectedIndex >= 0 &&
+                             _selectedIndex < _displayedConfigs.Count &&
+                             _displayedConfigs[_selectedIndex].Action != null;
 
         var selectedColor = _displayedConfigs is { Count: > 0 } && _selectedIndex >= 0 &&
                             _selectedIndex < _displayedConfigs.Count &&
@@ -1246,6 +1305,10 @@ public class LevelModOptions : LevelBase
             top.Append("\u02ef[ll]/[lr]\u02f0 Channel  |  \u02ef[lu]/[ld]\u02f0 Value  |  ");
             top.Append(useKeyboard ? $"\u02ef{action}\u02f0 Fast: " : "\u02ef[a]\u02f0 Fast: ");
             top.Append(_fast ? "On" : "Off");
+        }
+        else if (selectedAction)
+        {
+            top.Append($"\u02ef{action}\u02f0 Select");
         }
         else
         {
@@ -1293,7 +1356,10 @@ public class LevelModOptions : LevelBase
         if (_displayedConfigs is not { Count: > 0 } || _selectedIndex < 0 || _selectedIndex >= _displayedConfigs.Count)
             return;
 
-        var desc = GetActiveEntry(_displayedConfigs[_selectedIndex]).Description.Description;
+        var config = _displayedConfigs[_selectedIndex];
+        var desc = config.Action != null
+            ? config.Action.Description
+            : GetActiveEntry(config).Description.Description;
         if (string.IsNullOrEmpty(desc)) return;
 
         var size = 0.55f * scale;
@@ -1370,6 +1436,8 @@ public class LevelModOptions : LevelBase
 
     private string FormatValue(SaS2ModOptions.RegisteredConfig config, bool selected)
     {
+        if (config.Action != null) return config.Action.Value;
+
         var entry = GetActiveEntry(config);
 
         // Keybind: show the bound combo, or a prompt while capturing.

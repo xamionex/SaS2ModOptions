@@ -214,6 +214,52 @@ public class SaS2ModOptions : BasePlugin
         RegisteredConfigs.Add(new RegisteredConfig(entry, modName, category, displayName, order, false, null, new Keybind(entry)));
     }
 
+    /// <summary>
+    /// Register a button row that is not tied to a config entry.
+    /// Accept or a left click runs <paramref name="activate"/>.
+    /// The callbacks run on the game thread, <paramref name="label"/>, <paramref name="value"/> and <paramref name="visible"/> every frame, so they must be fast.
+    /// </summary>
+    /// <param name="modName">Mod name shown in the top tab row.</param>
+    /// <param name="category">Category shown in the second tab row. When null, the mod name is used.</param>
+    /// <param name="label">Text shown on the left side of the row. Rows with the same order are sorted by the label they have when the menu opens.</param>
+    /// <param name="value">Text shown on the right side of the row. Can be null.</param>
+    /// <param name="activate">Called when the row is used. Can be null for a row that only shows text.</param>
+    /// <param name="order">Ascending sort order within the section.</param>
+    /// <param name="description">Text shown under the control tips while the row is selected.</param>
+    /// <param name="visible">When it returns false the row is hidden, also while the menu is open. Null means always visible.</param>
+    // ReSharper disable once UnusedMember.Global
+    public static void RegisterAction(string modName, string category, Func<string> label, Func<string> value,
+        Action activate, int order = 0, string description = null, Func<bool> visible = null)
+    {
+        if (label == null) throw new ArgumentNullException(nameof(label));
+        RegisteredConfigs.Add(new RegisteredConfig(null, modName, category, null, order, false)
+        {
+            Action = new ActionRow(label, value, activate, description, visible)
+        });
+    }
+
+    /// The callbacks of a button row, see RegisterAction.
+    internal class ActionRow(Func<string> label, Func<string> value, Action activate, string description,
+        Func<bool> visible)
+    {
+        public string Label => label() ?? "";
+        public string Value => value?.Invoke() ?? "";
+        public string Description => description;
+        public bool Visible => visible?.Invoke() ?? true;
+
+        public void Activate()
+        {
+            try
+            {
+                activate?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                Instance.Log.LogError($"Action \"{Label}\" failed: {ex}");
+            }
+        }
+    }
+
     public class RegisteredConfig(
         ConfigEntryBase entry,
         string modName,
@@ -225,16 +271,22 @@ public class SaS2ModOptions : BasePlugin
         Keybind keybind = null,
         bool showAsPercent = false)
     {
+        /// Null for button rows.
         public ConfigEntryBase GlobalEntry { get; } = entry;
         public string ModName { get; } = modName;
         public string Category { get; } = category ?? modName;
-        public string DisplayName { get; } = displayName;
+        public string DisplayName => Action != null ? Action.Label : displayName;
         public int Order { get; } = order;
         public bool IsPerPlayer { get; } = perPlayer;
 
         /// Non-null when this row is a rebindable key/button combo (see Keybind).
         public Keybind Keybind { get; } = keybind;
         public bool IsKeybind => Keybind != null;
+
+        /// Non-null when this row is a button without a config entry.
+        internal ActionRow Action { get; set; }
+
+        internal bool IsVisible => Action == null || Action.Visible;
 
         /// When true and the entry type is <see cref="float"/>, the value is displayed as a percentage.
         public bool IsPercent { get; } = showAsPercent;
