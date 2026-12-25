@@ -909,7 +909,9 @@ public class LevelModOptions : LevelBase
         else if (type == typeof(float))
         {
             var step = FloatSteps[(int)tuning];
-            ((ConfigEntry<float>)entry).Value += increase ? step : -step;
+            var next = ((ConfigEntry<float>)entry).Value + (increase ? step : -step);
+            // Rounding keeps the error of repeated steps from adding up, for example to 0.9999999 instead of 1.
+            ((ConfigEntry<float>)entry).Value = (float)Math.Round(next, 2);
         }
         else if (type == typeof(string))
         {
