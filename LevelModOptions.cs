@@ -48,7 +48,21 @@ public class LevelModOptions : LevelBase
     private bool _edgeScrolling;
     private readonly int _returnScreen;
     private int _currentPlayerId;
-    private bool _fast;
+
+    /// Step size used to change number and color options.
+    private enum FineTuning
+    {
+        Finest,
+        Fine,
+        Rough
+    }
+
+    private FineTuning _fineTuning = FineTuning.Fine;
+
+    // Step sizes in the order of FineTuning
+    private static readonly float[] FloatSteps = [0.01f, 0.05f, 0.5f];
+    private static readonly int[] ColorSteps = [1, 5, 10];
+    private static readonly float[] ColorAlphaSteps = [0.01f, 0.05f, 0.1f];
 
     // Last-position memory, shared across menu instances so reopening the menu restores the previous mod, category and selected option.
     private static int _lastModIndex;
@@ -180,7 +194,7 @@ public class LevelModOptions : LevelBase
         _edgeNextMs = 0;
         _edgeScrolling = false;
         _colorCompIndex = -1;
-        _fast = false;
+        _fineTuning = FineTuning.Fine;
     }
 
     /// Applies button rows that were shown or hidden while the menu is open, keeping the same row selected.
@@ -498,19 +512,19 @@ public class LevelModOptions : LevelBase
             (player.keys.keyAccept || player.keys.keyLeft || player.keys.keyRight))
         {
             _colorCompIndex = 0;
-            _fast = false;
+            _fineTuning = FineTuning.Fine;
             PlayAccept();
             return;
         }
 
         if ((player.keys.keyLeft || player.keys.keyRight || isBool && player.keys.keyAccept) && !isKeybind)
         {
-            ModifyValue(config, player.keys.keyRight, _fast);
+            ModifyValue(config, player.keys.keyRight, _fineTuning);
             valueChanged = true;
         }
         else if (player.keys.keyAccept && !isColor && !isKeybind)
         {
-            _fast = !_fast;
+            CycleFineTuning();
         }
 
         if (valueChanged)
@@ -562,7 +576,7 @@ public class LevelModOptions : LevelBase
 
         if (player.keys.keyAccept || player.keys.keyYOption)
         {
-            _fast = !_fast;
+            CycleFineTuning();
             PlaySelect();
             return;
         }
@@ -576,7 +590,7 @@ public class LevelModOptions : LevelBase
 
         if (player.keys.keyUp || player.keys.keyDown)
         {
-            ModifyColorComponent(config, _colorCompIndex, player.keys.keyUp, _fast);
+            ModifyColorComponent(config, _colorCompIndex, player.keys.keyUp, _fineTuning);
             GetActiveEntry(config).ConfigFile.Save();
             PlaySelect();
         }
@@ -605,7 +619,7 @@ public class LevelModOptions : LevelBase
                 var editConfig = _displayedConfigs[_selectedIndex];
                 if (IsColorString(GetActiveEntry(editConfig)))
                 {
-                    ModifyColorComponent(editConfig, _colorCompIndex, down, _fast);
+                    ModifyColorComponent(editConfig, _colorCompIndex, down, _fineTuning);
                     GetActiveEntry(editConfig).ConfigFile.Save();
                     PlaySelect();
                 }
@@ -628,7 +642,7 @@ public class LevelModOptions : LevelBase
             var maxScroll = Math.Max(0, _displayedConfigs.Count - rows);
             _scrollIndex = Clamp(_scrollIndex + (up ? 1 : -1), 0, maxScroll);
             _tabFocus = TabFocus.List;
-            _fast = false;
+            _fineTuning = FineTuning.Fine;
             _edgeNextMs = unchecked(Environment.TickCount + 140);
             return true;
         }
@@ -640,11 +654,11 @@ public class LevelModOptions : LevelBase
         var leftClick = clickActive && MouseMgr.isLeftClick;
         var rightClick = clickActive && MouseMgr.isRightClick;
 
-        // Middle click toggles Fast stepping from anywhere in the menu, the mouse equivalent of Accept on non-bool rows.
+        // Middle click switches the fine tuning from anywhere in the menu, the mouse equivalent of Accept on non-bool rows.
         if (clickActive && MouseMgr.isMiddleClick)
         {
             MouseMgr.isMiddleClick = false;
-            _fast = !_fast;
+            CycleFineTuning();
             PlaySelect();
             return true;
         }
@@ -782,16 +796,16 @@ public class LevelModOptions : LevelBase
                 if (_colorCompIndex == -1)
                 {
                     _colorCompIndex = 0;
-                    _fast = false;
+                    _fineTuning = FineTuning.Fine;
                 }
                 else
                 {
-                    ModifyColorComponent(config, _colorCompIndex, leftClick, _fast);
+                    ModifyColorComponent(config, _colorCompIndex, leftClick, _fineTuning);
                 }
             }
             else
             {
-                ModifyValue(config, leftClick, _fast);
+                ModifyValue(config, leftClick, _fineTuning);
             }
 
             GetActiveEntry(config).ConfigFile.Save();
@@ -870,7 +884,12 @@ public class LevelModOptions : LevelBase
         _rebindCapture = null;
     }
 
-    private void ModifyValue(SaS2ModOptions.RegisteredConfig config, bool increase, bool fast = false)
+    private void CycleFineTuning()
+    {
+        _fineTuning = _fineTuning == FineTuning.Rough ? FineTuning.Finest : _fineTuning + 1;
+    }
+
+    private void ModifyValue(SaS2ModOptions.RegisteredConfig config, bool increase, FineTuning tuning)
     {
         var entry = GetActiveEntry(config);
         var type = entry.SettingType;
@@ -889,8 +908,8 @@ public class LevelModOptions : LevelBase
         }
         else if (type == typeof(float))
         {
-            if (fast) ((ConfigEntry<float>)entry).Value += increase ? 0.5f : -0.5f;
-            else ((ConfigEntry<float>)entry).Value += increase ? 0.05f : -0.05f;
+            var step = FloatSteps[(int)tuning];
+            ((ConfigEntry<float>)entry).Value += increase ? step : -step;
         }
         else if (type == typeof(string))
         {
@@ -913,7 +932,7 @@ public class LevelModOptions : LevelBase
         }
     }
 
-    private void ModifyColorComponent(SaS2ModOptions.RegisteredConfig config, int comp, bool inc, bool fast)
+    private void ModifyColorComponent(SaS2ModOptions.RegisteredConfig config, int comp, bool inc, FineTuning tuning)
     {
         var entry = GetActiveEntry(config);
         var parts = ((string)entry.BoxedValue).Split(',');
@@ -923,7 +942,7 @@ public class LevelModOptions : LevelBase
         {
             if (int.TryParse(parts[comp], out var v))
             {
-                var step = fast ? 10 : 5;
+                var step = ColorSteps[(int)tuning];
                 v = Clamp(inc ? v + step : v - step, 0, 255);
                 parts[comp] = v.ToString();
             }
@@ -932,7 +951,7 @@ public class LevelModOptions : LevelBase
         {
             if (float.TryParse(parts[comp], NumberStyles.Float, CultureInfo.InvariantCulture, out var v))
             {
-                var step = fast ? 0.1f : 0.05f;
+                var step = ColorAlphaSteps[(int)tuning];
                 v = (float)Math.Round(Clamp(inc ? v + step : v - step, 0f, 1f), 2);
                 parts[comp] = v.ToString(CultureInfo.InvariantCulture);
             }
@@ -1285,7 +1304,7 @@ public class LevelModOptions : LevelBase
                               _selectedIndex < _displayedConfigs.Count &&
                               _displayedConfigs[_selectedIndex].IsKeybind;
 
-        // Fast stepping only applies to float options (Accept toggles it).
+        // Fine tuning only applies to float options (Accept switches it).
         var selectedFloat = _displayedConfigs is { Count: > 0 } && _selectedIndex >= 0 &&
                             _selectedIndex < _displayedConfigs.Count &&
                             GetActiveEntry(_displayedConfigs[_selectedIndex])?.SettingType == typeof(float);
@@ -1298,13 +1317,12 @@ public class LevelModOptions : LevelBase
                             IsColorString(GetActiveEntry(_displayedConfigs[_selectedIndex]));
         var colorEditing = selectedColor && _colorCompIndex != -1;
 
-        // Line 1: edit / change / reset (/ enable toggle for keybinds, / fast stepping for floats, / color channels).
+        // Line 1: edit / change / reset (/ enable toggle for keybinds, / fine tuning for floats, / color channels).
         var top = new StringBuilder();
         if (colorEditing)
         {
             top.Append("\u02ef[ll]/[lr]\u02f0 Channel  |  \u02ef[lu]/[ld]\u02f0 Value  |  ");
-            top.Append(useKeyboard ? $"\u02ef{action}\u02f0 Fast: " : "\u02ef[a]\u02f0 Fast: ");
-            top.Append(_fast ? "On" : "Off");
+            top.Append($"\u02ef{action}\u02f0 Fine Tuning: {_fineTuning}");
         }
         else if (selectedAction)
         {
@@ -1318,9 +1336,9 @@ public class LevelModOptions : LevelBase
                 top.Append(useKeyboard ? "  |  \u02efTab\u02f0 On/Off" : "  |  \u02ef[y]\u02f0 On/Off");
             else if (selectedFloat)
             {
-                // Fast stepping also has a middle mouse toggle, which controller players do not have.
-                var fastKeys = useKeyboard ? $"\u02ef{action}\u02f0/\u02efMMB\u02f0" : $"\u02ef{action}\u02f0";
-                top.Append($"  |  {fastKeys} Fast: {(_fast ? "On" : "Off")}");
+                // Middle click also switches the fine tuning, which controller players do not have.
+                var tuningKeys = useKeyboard ? $"\u02ef{action}\u02f0/\u02efMMB\u02f0" : $"\u02ef{action}\u02f0";
+                top.Append($"  |  {tuningKeys} Fine Tuning: {_fineTuning}");
             }
         }
         DrawFittedText(top, new Vector2(centerX, tipsY), Color.White, 0.6f * scale, 1, maxWidth, player, 1);
