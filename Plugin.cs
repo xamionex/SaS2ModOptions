@@ -187,6 +187,57 @@ public class SaS2ModOptions : BasePlugin
     }
 
     /// <summary>
+    /// Register a number option with a minimum and maximum value, without a category.
+    /// See the overload with a category for the parameters.
+    /// </summary>
+    // ReSharper disable once UnusedMember.Global
+    public static void RegisterConfig(ConfigEntryBase entry, string modName, string displayName, int order,
+        double? minValue, double? maxValue = null, bool perPlayer = false, bool showAsPercent = false)
+    {
+        RegisterConfig(entry, modName, null, displayName, order, minValue, maxValue, perPlayer, showAsPercent);
+    }
+
+    /// <summary>
+    /// Register a number option with a minimum and maximum value.
+    /// The limits apply to changes made in the menu.
+    /// Bind the entry with an <see cref="AcceptableValueRange{T}"/> to also limit values from the config file.
+    /// </summary>
+    /// <param name="entry">The BepInEx config entry to expose. Other types than <see cref="int"/> and <see cref="float"/> ignore the limits.</param>
+    /// <param name="modName">Mod name shown in the top tab row.</param>
+    /// <param name="category">Category shown in the second tab row. When null, the mod name is used.</param>
+    /// <param name="displayName">Label shown next to the value.</param>
+    /// <param name="order">Ascending sort order within the section.</param>
+    /// <param name="minValue">
+    ///     Lowest value the menu can set, or null for no minimum.
+    ///     Use whole numbers for <see cref="int"/> entries.
+    /// </param>
+    /// <param name="maxValue">
+    ///     Highest value the menu can set, or null for no maximum.
+    ///     Use whole numbers for <see cref="int"/> entries.
+    /// </param>
+    /// <param name="perPlayer">
+    ///     When true, each local-coop player gets their own independent copy of the setting.
+    /// </param>
+    /// <param name="showAsPercent">
+    ///     When true and the entry type is <see cref="float"/>, the value is displayed as a percentage (1.0 = 100%) instead of a raw float.
+    ///     The limits stay raw, so a maximum of 2 is 200%.
+    /// </param>
+    // minValue has no default on purpose, because calls without limits would then be ambiguous with the overloads above.
+    // ReSharper disable once UnusedMember.Global
+    public static void RegisterConfig(ConfigEntryBase entry, string modName, string category, string displayName, int order,
+        double? minValue, double? maxValue = null, bool perPlayer = false, bool showAsPercent = false)
+    {
+        if (minValue > maxValue)
+            throw new ArgumentException($"minValue {minValue} is higher than maxValue {maxValue} for \"{displayName}\".");
+
+        RegisteredConfigs.Add(new RegisteredConfig(entry, modName, category, displayName, order, perPlayer, null, null, showAsPercent)
+        {
+            MinValue = minValue,
+            MaxValue = maxValue
+        });
+    }
+
+    /// <summary>
     /// Register a rebindable key/button combo to appear in the Mod Options menu.
     /// The combo is stored in a string config entry (format "KbMod|KbKey|PadMod|PadButton");
     /// passing the entry (rather than a Keybind instance) keeps callers free of a hard
@@ -295,6 +346,17 @@ public class SaS2ModOptions : BasePlugin
         /// When non-null and the entry type is <see cref="string"/>, Left/Right cycle through these values in the Mod Options menu.
         /// </summary>
         public string[] AcceptableValues { get; } = acceptableValues;
+
+        /// Limits for numbers changed in the menu, null means no limit.
+        internal double? MinValue { get; set; }
+        internal double? MaxValue { get; set; }
+
+        /// Keeps a number between MinValue and MaxValue.
+        internal double Clamp(double value)
+        {
+            if (value < MinValue) return MinValue.Value;
+            return value > MaxValue ? MaxValue.Value : value;
+        }
 
         private readonly Dictionary<int, ConfigEntryBase> _playerEntries = new();
 

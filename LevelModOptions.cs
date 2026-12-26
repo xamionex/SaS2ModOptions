@@ -904,14 +904,15 @@ public class LevelModOptions : LevelBase
         }
         else if (type == typeof(int))
         {
-            ((ConfigEntry<int>)entry).Value += increase ? 1 : -1;
+            var next = ((ConfigEntry<int>)entry).Value + (increase ? 1.0 : -1.0);
+            ((ConfigEntry<int>)entry).Value = (int)config.Clamp(next);
         }
         else if (type == typeof(float))
         {
             var step = FloatSteps[(int)tuning];
             var next = ((ConfigEntry<float>)entry).Value + (increase ? step : -step);
             // Rounding keeps the error of repeated steps from adding up, for example to 0.9999999 instead of 1.
-            ((ConfigEntry<float>)entry).Value = (float)Math.Round(next, 2);
+            ((ConfigEntry<float>)entry).Value = (float)config.Clamp(Math.Round(next, 2));
         }
         else if (type == typeof(string))
         {
