@@ -470,8 +470,9 @@ public class SaS2ModOptions : BasePlugin
                     ((ConfigEntry<int>)GlobalEntry).Value, GlobalEntry.Description),
                 var t when t == typeof(float) => configFile.Bind(GlobalEntry.Definition.Section, playerKey,
                     ((ConfigEntry<float>)GlobalEntry).Value, GlobalEntry.Description),
-                var t when t.IsEnum => configFile.Bind(GlobalEntry.Definition.Section, playerKey,
-                    GlobalEntry.BoxedValue, GlobalEntry.Description),
+                // The enum type is only known at runtime, and BepInEx does not accept the value as an object.
+                var t when t.IsEnum => (ConfigEntryBase)AccessTools.Method(typeof(RegisteredConfig), nameof(BindEnum), null, [t])
+                    .Invoke(this, [playerKey]),
                 var t when t == typeof(string) => configFile.Bind(GlobalEntry.Definition.Section, playerKey,
                     (string)GlobalEntry.BoxedValue, GlobalEntry.Description),
                 _ => throw new NotSupportedException($"Unsupported config type: {GlobalEntry.SettingType}")
@@ -479,5 +480,8 @@ public class SaS2ModOptions : BasePlugin
             _playerEntries[playerId] = playerEntry;
             return playerEntry;
         }
+
+        private ConfigEntryBase BindEnum<T>(string key) => GlobalEntry.ConfigFile.Bind(GlobalEntry.Definition.Section,
+            key, ((ConfigEntry<T>)GlobalEntry).Value, GlobalEntry.Description);
     }
 }
