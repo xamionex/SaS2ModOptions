@@ -318,6 +318,32 @@ public class SaS2ModOptions : BasePlugin
         foreach (var row in FindRows(entry)) row.ValueText = text;
     }
 
+    /// <summary>
+    /// Show or hide a registered option, also while the menu is open.
+    /// This only hides the row, the setting keeps its value.
+    /// Tabs without any visible rows are hidden too.
+    /// </summary>
+    /// <param name="entry">The config entry that was registered.</param>
+    /// <param name="visible">False hides the option. Options are visible until this is called.</param>
+    // ReSharper disable once UnusedMember.Global
+    public static void SetVisibility(ConfigEntryBase entry, bool visible)
+    {
+        foreach (var row in FindRows(entry)) row.Hidden = !visible;
+    }
+
+    /// <summary>
+    /// Show or hide the value on the right side of a registered option, also while the menu is open.
+    /// The option can still be changed, and {value} in its label still shows the value.
+    /// The prompts for rebinding a key and editing a color are always shown.
+    /// </summary>
+    /// <param name="entry">The config entry that was registered.</param>
+    /// <param name="visible">False hides the value. Values are visible until this is called.</param>
+    // ReSharper disable once UnusedMember.Global
+    public static void SetValueVisibility(ConfigEntryBase entry, bool visible)
+    {
+        foreach (var row in FindRows(entry)) row.ValueHidden = !visible;
+    }
+
     private static void SetNameText(ConfigEntryBase entry, Func<object, string> getText)
     {
         var text = getText == null ? null : new RowText("Display name", getText);
@@ -425,6 +451,10 @@ public class SaS2ModOptions : BasePlugin
         internal RowText NameText { get; set; }
         internal RowText ValueText { get; set; }
 
+        /// Set by mods, see SetVisibility and SetValueVisibility.
+        internal bool Hidden { get; set; }
+        internal bool ValueHidden { get; set; }
+
         public int Order { get; } = order;
         public bool IsPerPlayer { get; } = perPlayer;
 
@@ -435,7 +465,7 @@ public class SaS2ModOptions : BasePlugin
         /// Non-null when this row is a button without a config entry.
         internal ActionRow Action { get; set; }
 
-        internal bool IsVisible => Action == null || Action.Visible;
+        internal bool IsVisible => !Hidden && (Action == null || Action.Visible);
 
         /// When true and the entry type is <see cref="float"/>, the value is displayed as a percentage.
         public bool IsPercent { get; } = showAsPercent;

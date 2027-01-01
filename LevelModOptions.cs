@@ -65,9 +65,10 @@ public class LevelModOptions : LevelBase
     private static readonly float[] ColorAlphaSteps = [0.01f, 0.05f, 0.1f];
 
     // Last-position memory, shared across menu instances so reopening the menu restores the previous mod, category and selected option.
-    private static int _lastModIndex;
-    private static readonly Dictionary<string, int> LastCatByMod = new();
-    private static readonly Dictionary<string, int> LastSelectedByCat = new();
+    // Not stored as positions, because those change when mods hide rows.
+    private static string _lastMod;
+    private static readonly Dictionary<string, string> LastCatByMod = new();
+    private static readonly Dictionary<string, SaS2ModOptions.RegisteredConfig> LastSelectedByCat = new();
 
     // UI Constants
     private const float TabBarHeight = 36f; // height of one tab row
@@ -148,10 +149,8 @@ public class LevelModOptions : LevelBase
                 .ThenBy(c => c.DisplayName)
         ];
 
-        _modTabs = [.. _allConfigs.Select(c => c.ModName).Distinct()];
-        _currentModIndex = SaS2ModOptions.RememberLastPosition.Value && _lastModIndex < _modTabs.Count
-            ? _lastModIndex
-            : 0;
+        _modTabs = GetVisibleMods();
+        _currentModIndex = SaS2ModOptions.RememberLastPosition.Value ? Math.Max(0, _modTabs.IndexOf(_lastMod)) : 0;
         _currentCatIndex = 0;
         // Start on the list so Z/X does not switch mods right away on open.
         _tabFocus = TabFocus.List;
@@ -161,9 +160,9 @@ public class LevelModOptions : LevelBase
         // Restore the last category for the restored mod.
         if (SaS2ModOptions.RememberLastPosition.Value && _modTabs.Count > 0 &&
             LastCatByMod.TryGetValue(_modTabs[_currentModIndex], out var lastCat) &&
-            lastCat < _catTabs.Count)
+            _catTabs.Contains(lastCat))
         {
-            _currentCatIndex = lastCat;
+            _currentCatIndex = _catTabs.IndexOf(lastCat);
             RefreshDisplayedConfigs();
         }
     }
@@ -177,7 +176,7 @@ public class LevelModOptions : LevelBase
         }
 
         var mod = _modTabs[_currentModIndex];
-        _catTabs = [.. _allConfigs.Where(c => c.ModName == mod).Select(c => c.Category).Distinct()];
+        _catTabs = GetVisibleCategories(mod);
         if (_currentCatIndex >= _catTabs.Count) _currentCatIndex = 0;
 
         if (_catTabs.Count == 0)
@@ -191,9 +190,8 @@ public class LevelModOptions : LevelBase
 
         // Restore the last selected option for this category when remembering is on.
         var catKey = mod + "/" + cat;
-        if (SaS2ModOptions.RememberLastPosition.Value && LastSelectedByCat.TryGetValue(catKey, out var lastSel)
-                                                      && lastSel < _displayedConfigs.Count)
-            _selectedIndex = lastSel;
+        if (SaS2ModOptions.RememberLastPosition.Value && LastSelectedByCat.TryGetValue(catKey, out var lastSel))
+            _selectedIndex = Math.Max(0, _displayedConfigs.IndexOf(lastSel));
         else
             _selectedIndex = 0;
 
@@ -205,10 +203,66 @@ public class LevelModOptions : LevelBase
         _fineTuning = FineTuning.Fine;
     }
 
-    /// Applies button rows that were shown or hidden while the menu is open, keeping the same row selected.
+    // Mods and categories without visible rows get no tab.
+    private List<string> GetVisibleMods() => [.. _allConfigs.Where(c => c.IsVisible).Select(c => c.ModName).Distinct()];
+
+    private List<string> GetVisibleCategories(string mod) =>
+        [.. _allConfigs.Where(c => c.ModName == mod && c.IsVisible).Select(c => c.Category).Distinct()];
+
+    /// Applies tabs that appeared or disappeared while the menu is open, keeping the same mod and category selected.
+    /// Returns false when the selected one is gone, its neighbor is shown then.
+    private bool RefreshVisibleTabs()
+    {
+        var mods = GetVisibleMods();
+        if (!mods.SequenceEqual(_modTabs))
+        {
+            var index = _modTabs.Count > 0 ? mods.IndexOf(_modTabs[_currentModIndex]) : -1;
+            _modTabs = mods;
+            _modTabHitRects = null;
+            _fitRequested = 0f;
+            _currentModIndex = index >= 0 ? index : Clamp(_currentModIndex, 0, Math.Max(0, mods.Count - 1));
+            if (index < 0)
+            {
+                _lastMod = mods.ElementAtOrDefault(_currentModIndex);
+                ShowNeighborTab(0);
+                return false;
+            }
+        }
+
+        if (_modTabs.Count == 0) return false;
+
+        var cats = GetVisibleCategories(_modTabs[_currentModIndex]);
+        if (cats.SequenceEqual(_catTabs)) return true;
+
+        var catIndex = cats.IndexOf(_catTabs[_currentCatIndex]);
+        if (catIndex < 0)
+        {
+            ShowNeighborTab(Math.Min(_currentCatIndex, cats.Count - 1));
+            return false;
+        }
+
+        _catTabs = cats;
+        _catTabHitRects = null;
+        _currentCatIndex = catIndex;
+        if (_tabFocus == TabFocus.Cats && cats.Count <= 1) _tabFocus = TabFocus.List;
+        return true;
+    }
+
+    private void ShowNeighborTab(int category)
+    {
+        // The recorded rects belong to the old tabs and rows, the next Draw records them again.
+        _catTabHitRects = null;
+        _itemHitRects.Clear();
+        _currentCatIndex = category;
+        RefreshDisplayedConfigs();
+        RememberCategory();
+        if (_tabFocus == TabFocus.Cats && _catTabs.Count <= 1) _tabFocus = TabFocus.List;
+    }
+
+    /// Applies rows that were shown or hidden while the menu is open, keeping the same row selected.
     private void RefreshVisibleRows()
     {
-        if (_modTabs.Count == 0 || _catTabs.Count == 0) return;
+        if (!RefreshVisibleTabs()) return;
 
         var mod = _modTabs[_currentModIndex];
         var cat = _catTabs[_currentCatIndex];
@@ -234,7 +288,7 @@ public class LevelModOptions : LevelBase
     {
         _currentModIndex = (_currentModIndex + dir + _modTabs.Count) % _modTabs.Count;
         _currentCatIndex = 0;
-        _lastModIndex = _currentModIndex;
+        _lastMod = _modTabs[_currentModIndex];
         RefreshDisplayedConfigs();
 
         if (lastCategory && _catTabs.Count > 1)
@@ -278,7 +332,7 @@ public class LevelModOptions : LevelBase
     private void RememberCategory()
     {
         if (_modTabs.Count > 0 && _currentModIndex < _modTabs.Count)
-            LastCatByMod[_modTabs[_currentModIndex]] = _currentCatIndex;
+            LastCatByMod[_modTabs[_currentModIndex]] = _catTabs.ElementAtOrDefault(_currentCatIndex);
     }
 
     // Helper to get the correct ConfigEntryBase for the current player
@@ -684,7 +738,7 @@ public class LevelModOptions : LevelBase
                 {
                     _currentModIndex = t;
                     _currentCatIndex = 0;
-                    _lastModIndex = t;
+                    _lastMod = _modTabs[t];
                     RefreshDisplayedConfigs();
                     PlaySelect();
                 }
@@ -1283,10 +1337,12 @@ public class LevelModOptions : LevelBase
             var textColor = selected ? Color.Yellow : Color.White;
             var textY = rowY + rowHeight * 0.75f;
 
-            DrawFittedText(new StringBuilder(FormatName(cfg)), new Vector2(nameX, textY), textColor,
-                0.7f * scale, 0, valueX - nameX - 10f * scale);
-
+            // Without a value the label can use the whole row.
             var valStr = FormatValue(cfg, selected);
+            var nameEnd = cfg.ValueHidden && valStr.Length == 0 ? _listX + listWidth : valueX;
+            DrawFittedText(new StringBuilder(FormatName(cfg)), new Vector2(nameX, textY), textColor,
+                0.7f * scale, 0, nameEnd - nameX - 10f * scale);
+
             DrawFittedText(new StringBuilder(valStr), new Vector2(valueX, textY), textColor, 0.7f * scale, 0,
                 valueWidth - 8f * scale);
         }
@@ -1496,6 +1552,8 @@ public class LevelModOptions : LevelBase
             return string.Join(",", p);
         }
 
+        if (config.ValueHidden) return "";
+
         var customText = config.ValueText?.Get(entry);
         if (customText != null) return customText;
 
@@ -1539,7 +1597,7 @@ public class LevelModOptions : LevelBase
         if (_modTabs.Count > 0 && _currentModIndex < _modTabs.Count &&
             _catTabs.Count > 0 && _currentCatIndex < _catTabs.Count)
         {
-            LastSelectedByCat[_modTabs[_currentModIndex] + "/" + _catTabs[_currentCatIndex]] = index;
+            LastSelectedByCat[_modTabs[_currentModIndex] + "/" + _catTabs[_currentCatIndex]] = _displayedConfigs.ElementAtOrDefault(index);
         }
     }
 
