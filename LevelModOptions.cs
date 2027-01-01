@@ -97,6 +97,9 @@ public class LevelModOptions : LevelBase
     private const float ValueWidth = 240f;
     private const float MaxValueWidthFactor = 0.42f;
 
+    // Replaced with the value text in labels
+    private const string ValueToken = "{value}";
+
     // Color Editing State
     private int _colorCompIndex = -1; // -1 = none, 0=R, 1=G, 2=B, 3=A
 
@@ -1271,7 +1274,7 @@ public class LevelModOptions : LevelBase
             var textColor = selected ? Color.Yellow : Color.White;
             var textY = rowY + rowHeight * 0.75f;
 
-            DrawFittedText(new StringBuilder(cfg.DisplayName), new Vector2(nameX, textY), textColor,
+            DrawFittedText(new StringBuilder(FormatName(cfg)), new Vector2(nameX, textY), textColor,
                 0.7f * scale, 0, valueX - nameX - 10f * scale);
 
             var valStr = FormatValue(cfg, selected);
@@ -1455,15 +1458,26 @@ public class LevelModOptions : LevelBase
     private float MeasureText(string txt, float size) =>
         Text.GetStringSpace(new StringBuilder(txt), size * 0.8f, player, 1);
 
+    /// Label of a row, with {value} replaced by the value text.
+    private string FormatName(SaS2ModOptions.RegisteredConfig config)
+    {
+        if (config.Action != null) return config.Action.Label;
+
+        var entry = GetActiveEntry(config);
+        var name = config.NameText?.Get(entry) ?? config.DisplayName ?? "";
+        return name.Contains(ValueToken)
+            ? name.Replace(ValueToken, config.ValueText?.Get(entry) ?? FormatPlainValue(config, entry))
+            : name;
+    }
+
     private string FormatValue(SaS2ModOptions.RegisteredConfig config, bool selected)
     {
         if (config.Action != null) return config.Action.Value;
 
         var entry = GetActiveEntry(config);
 
-        // Keybind: show the bound combo, or a prompt while capturing.
-        if (config.IsKeybind)
-            return _rebindingConfig == config ? "Press input... (Esc)" : config.Keybind.DisplayString();
+        // Keybind: show a prompt while capturing.
+        if (config.IsKeybind && _rebindingConfig == config) return "Press input... (Esc)";
 
         // Color string: show component highlight when actively editing
         if (IsColorString(entry) && selected && _colorCompIndex != -1)
@@ -1473,15 +1487,8 @@ public class LevelModOptions : LevelBase
             return string.Join(",", p);
         }
 
-        // Bool
-        if (entry.SettingType == typeof(bool)) return ((ConfigEntry<bool>)entry).Value ? "On" : "Off";
-
-        // Float
-        if (entry.SettingType == typeof(float))
-        {
-            var value = ((ConfigEntry<float>)entry).Value;
-            return config.IsPercent ? $"{Math.Round(value * 100f)}%" : value.ToString("F2");
-        }
+        var customText = config.ValueText?.Get(entry);
+        if (customText != null) return customText;
 
         // String with acceptable-values list: show "Value (N/Total)"
         if (entry.SettingType == typeof(string) &&
@@ -1492,6 +1499,24 @@ public class LevelModOptions : LevelBase
             var idx = Array.IndexOf((Array)values, current);
             var pos = idx >= 0 ? idx + 1 : 1; // snap display to 1 if value is unexpected
             return $"{current} ({pos}/{values.Length})";
+        }
+
+        return FormatPlainValue(config, entry);
+    }
+
+    /// The value without the list position or the markers shown while editing.
+    private static string FormatPlainValue(SaS2ModOptions.RegisteredConfig config, ConfigEntryBase entry)
+    {
+        if (config.IsKeybind) return config.Keybind.DisplayString();
+
+        // Bool
+        if (entry.SettingType == typeof(bool)) return ((ConfigEntry<bool>)entry).Value ? "On" : "Off";
+
+        // Float
+        if (entry.SettingType == typeof(float))
+        {
+            var value = ((ConfigEntry<float>)entry).Value;
+            return config.IsPercent ? $"{Math.Round(value * 100f)}%" : value.ToString("F2");
         }
 
         return entry.BoxedValue?.ToString() ?? "null";

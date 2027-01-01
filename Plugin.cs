@@ -111,7 +111,7 @@ public class SaS2ModOptions : BasePlugin
     /// </summary>
     /// <param name="entry">The BepInEx config entry to expose.</param>
     /// <param name="modName">Section header shown in the menu (typically your mod's name).</param>
-    /// <param name="displayName">Label shown next to the value.</param>
+    /// <param name="displayName">Label shown next to the value, {value} in it is replaced with the value text.</param>
     /// <param name="order">Ascending sort order within the section.</param>
     /// <param name="perPlayer">
     ///     When true, each local-coop player gets their own independent copy of the setting.
@@ -133,7 +133,7 @@ public class SaS2ModOptions : BasePlugin
     /// </summary>
     /// <param name="entry">The BepInEx config entry to expose.</param>
     /// <param name="modName">Mod name shown in the top tab row.</param>
-    /// <param name="displayName">Label shown next to the value.</param>
+    /// <param name="displayName">Label shown next to the value, {value} in it is replaced with the value text.</param>
     /// <param name="order">Ascending sort order within the section.</param>
     /// <param name="perPlayer">
     ///     When true, each local-coop player gets their own independent copy of the setting.
@@ -166,7 +166,7 @@ public class SaS2ModOptions : BasePlugin
     /// <param name="entry">The BepInEx config entry to expose.</param>
     /// <param name="modName">Mod name shown in the top tab row.</param>
     /// <param name="category">Category shown in the second tab row. When null, the mod name is used.</param>
-    /// <param name="displayName">Label shown next to the value.</param>
+    /// <param name="displayName">Label shown next to the value, {value} in it is replaced with the value text.</param>
     /// <param name="order">Ascending sort order within the section.</param>
     /// <param name="perPlayer">
     ///     When true, each local-coop player gets their own independent copy of the setting.
@@ -205,7 +205,7 @@ public class SaS2ModOptions : BasePlugin
     /// <param name="entry">The BepInEx config entry to expose. Other types than <see cref="int"/> and <see cref="float"/> ignore the limits.</param>
     /// <param name="modName">Mod name shown in the top tab row.</param>
     /// <param name="category">Category shown in the second tab row. When null, the mod name is used.</param>
-    /// <param name="displayName">Label shown next to the value.</param>
+    /// <param name="displayName">Label shown next to the value, {value} in it is replaced with the value text.</param>
     /// <param name="order">Ascending sort order within the section.</param>
     /// <param name="minValue">
     ///     Lowest value the menu can set, or null for no minimum.
@@ -266,6 +266,69 @@ public class SaS2ModOptions : BasePlugin
     }
 
     /// <summary>
+    /// Change the label of a registered option, also while the menu is open.
+    /// Rows keep the position they have with the label they were registered with.
+    /// </summary>
+    /// <param name="entry">The config entry that was registered.</param>
+    /// <param name="displayName">New label, {value} in it is replaced with the value text. Null restores the registered label.</param>
+    // ReSharper disable once UnusedMember.Global
+    public static void SetDisplayName(ConfigEntryBase entry, string displayName)
+    {
+        SetNameText(entry, displayName == null ? null : _ => displayName);
+    }
+
+    /// <summary>
+    /// Build the label of a registered option from its current value.
+    /// Rows keep the position they have with the label they were registered with.
+    /// </summary>
+    /// <param name="entry">The config entry that was registered.</param>
+    /// <param name="getDisplayName">
+    ///     Gets the current value and returns the label, {value} in it is replaced with the value text.
+    ///     Runs on the game thread every frame, so it must be fast.
+    ///     For per-player options it gets the value of the player who has the menu open.
+    ///     Return null for the registered label, or pass null to remove the function.
+    /// </param>
+    // ReSharper disable once UnusedMember.Global
+    public static void SetDisplayName<T>(ConfigEntry<T> entry, Func<T, string> getDisplayName)
+    {
+        SetNameText(entry, getDisplayName == null ? null : value => getDisplayName((T)value));
+    }
+
+    /// <summary>
+    /// Build the value text of a registered option from its current value, for example "Off" instead of 0.
+    /// This only changes the text, not the value.
+    /// </summary>
+    /// <param name="entry">The config entry that was registered.</param>
+    /// <param name="getValueText">
+    ///     Gets the current value and returns the text shown on the right side of the row and for {value} in the label.
+    ///     Runs on the game thread every frame, so it must be fast.
+    ///     For per-player options it gets the value of the player who has the menu open.
+    ///     Return null for the normal text, or pass null to remove the function.
+    /// </param>
+    // ReSharper disable once UnusedMember.Global
+    public static void SetValueText<T>(ConfigEntry<T> entry, Func<T, string> getValueText)
+    {
+        var text = getValueText == null ? null : new RowText("Value text", value => getValueText((T)value));
+        foreach (var row in FindRows(entry)) row.ValueText = text;
+    }
+
+    private static void SetNameText(ConfigEntryBase entry, Func<object, string> getText)
+    {
+        var text = getText == null ? null : new RowText("Display name", getText);
+        foreach (var row in FindRows(entry)) row.NameText = text;
+    }
+
+    /// The rows of a config entry, logs an error when there are none.
+    private static List<RegisteredConfig> FindRows(ConfigEntryBase entry)
+    {
+        // Button rows have no entry, so null must not match them.
+        var rows = RegisteredConfigs.Where(rc => entry != null && rc.GlobalEntry == entry).ToList();
+        if (rows.Count == 0)
+            Instance.Log.LogError($"Config entry {entry?.Definition.Key ?? "null"} is not registered with SaS2ModOptions.");
+        return rows;
+    }
+
+    /// <summary>
     /// Register a button row that is not tied to a config entry.
     /// Accept or a left click runs <paramref name="activate"/>.
     /// The callbacks run on the game thread, <paramref name="label"/>, <paramref name="value"/> and <paramref name="visible"/> every frame, so they must be fast.
@@ -311,6 +374,28 @@ public class SaS2ModOptions : BasePlugin
         }
     }
 
+    /// Text that a mod builds from the current value, see SetDisplayName and SetValueText.
+    internal class RowText(string kind, Func<object, string> getText)
+    {
+        private bool _failed;
+
+        /// Returns null when the row should show its normal text.
+        public string Get(ConfigEntryBase entry)
+        {
+            try
+            {
+                return getText(entry.BoxedValue);
+            }
+            catch (Exception ex)
+            {
+                // This runs every frame, so only the first error is logged.
+                if (!_failed) Instance.Log.LogError($"{kind} of \"{entry.Definition.Key}\" failed: {ex}");
+                _failed = true;
+                return null;
+            }
+        }
+    }
+
     public class RegisteredConfig(
         ConfigEntryBase entry,
         string modName,
@@ -326,7 +411,14 @@ public class SaS2ModOptions : BasePlugin
         public ConfigEntryBase GlobalEntry { get; } = entry;
         public string ModName { get; } = modName;
         public string Category { get; } = category ?? modName;
+
+        /// The label from the registration, the menu shows NameText instead when a mod has set it.
         public string DisplayName => Action != null ? Action.Label : displayName;
+
+        /// Null when the mod did not change the text.
+        internal RowText NameText { get; set; }
+        internal RowText ValueText { get; set; }
+
         public int Order { get; } = order;
         public bool IsPerPlayer { get; } = perPlayer;
 
