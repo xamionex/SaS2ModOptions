@@ -21,7 +21,8 @@ public class SaS2ModOptions : BasePlugin
     internal static ConfigEntry<bool> RememberLastPosition;
     internal static ConfigEntry<bool> DodgeBlockSwitchMods;
     internal static Keybind SwitchModKeyBind;
-    internal static ConfigEntry<float> MenuScale;
+    internal static ConfigEntry<float> MenuWidth;
+    internal static ConfigEntry<float> MenuHeight;
     private Harmony _harmony;
     private FileSystemWatcher _configWatcher;
     private Timer _debounceTimer;
@@ -40,8 +41,10 @@ public class SaS2ModOptions : BasePlugin
             "When on, Dodge (LeftShift / R2) switches to the previous mod tab and Block (LeftCtrl / L2) switches to the next mod tab.");
         var switchModKey = Config.Bind("Navigation", "SwitchModKey", "None|None|0|0|1",
             "Extra key or button that switches to the next mod tab.");
-        MenuScale = Config.Bind("Appearance", "MenuScale", 1.0f,
-            "Scales the Mod Options menu. 1.0 = default size.");
+        MenuWidth = Config.Bind("Appearance", "MenuWidth", 1.0f,
+            "Width of the Mod Options menu, from 0.5 to 2. 1 is the default width.");
+        MenuHeight = Config.Bind("Appearance", "MenuHeight", 1.0f,
+            "Height of the Mod Options menu, from 0.5 to 1.2. 1 is the default height.");
 
         RegisterConfig(WrapDown, "Mod Options", "Navigation", "Wrap Around When Going Down", 1);
         RegisterConfig(WrapUp, "Mod Options", "Navigation", "Wrap Around When Going Up", 2);
@@ -49,7 +52,10 @@ public class SaS2ModOptions : BasePlugin
         RegisterConfig(DodgeBlockSwitchMods, "Mod Options", "Navigation", "Dodge/Block Switch Mods", 4);
         RegisterKeybind(switchModKey, "Mod Options", "Navigation", "Switch Mod Tab", 5);
         SwitchModKeyBind = RegisteredConfigs[RegisteredConfigs.Count - 1].Keybind;
-        RegisterConfig(MenuScale, "Mod Options", "Appearance", "Menu Scale", 1);
+        RegisterConfig(MenuWidth, "Mod Options", "Appearance", "Menu Width", 1,
+            minValue: LevelModOptions.MinMenuSize, maxValue: LevelModOptions.MaxMenuWidth);
+        RegisterConfig(MenuHeight, "Mod Options", "Appearance", "Menu Height", 2,
+            minValue: LevelModOptions.MinMenuSize, maxValue: LevelModOptions.MaxMenuHeight);
 
         var configDirectory = Path.GetDirectoryName(Config.ConfigFilePath);
         var configFileName = Path.GetFileName(Config.ConfigFilePath);

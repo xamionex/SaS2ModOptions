@@ -83,13 +83,18 @@ public class LevelModOptions : LevelBase
     private const float BoxHeightFactor = 0.9f;
     private const float BoxOffsetY = 45f; // moves the box down so it covers the tips
     private const float ScreenMargin = 8f; // space kept between the box and the top and bottom screen edges
-    private const int MinVisibleRows = 3; // menu scales above 1 are reduced until this many options fit
+    private const int MinVisibleRows = 3; // small menu heights are raised until this many options fit
 
-    // Cached result of FitScale and the inputs it was computed for
-    private float _fitScale;
+    // Limits of the Menu Width and Menu Height options
+    internal const float MinMenuSize = 0.5f;
+    internal const float MaxMenuWidth = 2f;
+    internal const float MaxMenuHeight = 1.2f; // fills the screen
+
+    // Cached result of FitHeight and the inputs it was computed for
+    private float _fitHeight;
     private float _fitRequested;
-    private int _fitWidth;
-    private int _fitHeight;
+    private float _fitBoxWidth;
+    private int _fitScreenHeight;
 
     private float _listX;
     private float _listY;
@@ -1079,53 +1084,53 @@ public class LevelModOptions : LevelBase
         (modRows + catRows) * TabBarHeight * scale + (catRows > 0 ? TabDividerHeight * scale : 0f);
 
     /// Vertical placement of the box and the control tips, kept inside the screen.
-    private static void GetVerticalLayout(float vpHeight, float scale, out float top, out float bottom,
+    /// <paramref name="height"/> is the Menu Height option, <paramref name="scale"/> the text scale.
+    private static void GetVerticalLayout(float vpHeight, float height, float scale, out float top, out float bottom,
         out float tipsY)
     {
-        var halfHeight = vpHeight * BoxHeightFactor * scale / 2f;
-        var maxBottom = vpHeight - ScreenMargin;
-        top = Math.Max(ScreenMargin, vpHeight / 2f - halfHeight + BoxOffsetY);
-        bottom = Math.Min(maxBottom, vpHeight / 2f + halfHeight + BoxOffsetY);
+        var halfHeight = vpHeight * BoxHeightFactor * height / 2f;
+        var maxBottom = vpHeight - ScreenMargin * scale;
+        top = Math.Max(ScreenMargin * scale, vpHeight / 2f - halfHeight + BoxOffsetY * scale);
+        bottom = Math.Min(maxBottom, vpHeight / 2f + halfHeight + BoxOffsetY * scale);
 
-        // Below the tips there is always at least the space they have at scale 1, scaled up with the text.
-        var defaultBottom = Math.Min(maxBottom, vpHeight * (1f + BoxHeightFactor) / 2f + BoxOffsetY);
-        var defaultTipsY = vpHeight * (1f + OldBoxHeightFactor) / 2f + TipsOffsetY;
-        tipsY = Math.Min(vpHeight * (1f + OldBoxHeightFactor * scale) / 2f + TipsOffsetY * scale,
-            bottom - (defaultBottom - defaultTipsY) * scale);
+        // The space below the tips is the same for every height.
+        var defaultBottom = Math.Min(maxBottom, vpHeight * (1f + BoxHeightFactor) / 2f + BoxOffsetY * scale);
+        var defaultTipsY = vpHeight * (1f + OldBoxHeightFactor) / 2f + TipsOffsetY * scale;
+        tipsY = bottom - (defaultBottom - defaultTipsY);
     }
 
     private static float GetListHeight(float tipsY, float listY, float scale) =>
         Math.Max(0f, tipsY - (ItemHeight + BottomMargin) * scale - listY);
 
-    /// Largest menu scale up to the requested one that still leaves room for a few options.
+    /// Smallest menu height from the requested one that leaves room for a few options.
     /// Uses the mod with the most tab rows so the menu does not change size when switching mods.
-    private float FitScale(float requested, int vpWidth, int vpHeight)
+    private float FitHeight(float requested, float boxWidth, int vpHeight, float scale)
     {
-        if (requested <= 1f) return requested;
-        if (_fitRequested == requested && _fitWidth == vpWidth && _fitHeight == vpHeight) return _fitScale;
+        if (_fitRequested == requested && _fitBoxWidth == boxWidth && _fitScreenHeight == vpHeight) return _fitHeight;
 
         var categories = _modTabs
             .Select(mod => _allConfigs.Where(c => c.ModName == mod).Select(c => c.Category).Distinct().ToList())
             .Where(cats => cats.Count > 1).ToList();
 
-        var scale = requested;
-        while (scale > 1f)
+        var modRows = BuildTabRows(MeasureTabs(_modTabs, boxWidth, scale), boxWidth).Count;
+        var catRows = categories.Select(cats => BuildTabRows(MeasureTabs(cats, boxWidth, scale), boxWidth).Count)
+            .DefaultIfEmpty(0).Max();
+        var tabsHeight = TabsHeight(modRows, catRows, scale);
+
+        var height = requested;
+        while (height < MaxMenuHeight)
         {
-            var boxWidth = vpWidth * 0.5f * scale;
-            var modRows = BuildTabRows(MeasureTabs(_modTabs, boxWidth, scale), boxWidth).Count;
-            var catRows = categories.Select(cats => BuildTabRows(MeasureTabs(cats, boxWidth, scale), boxWidth).Count)
-                .DefaultIfEmpty(0).Max();
-            GetVerticalLayout(vpHeight, scale, out var top, out _, out var tipsY);
-            var listY = top + TopMargin * scale + TabsHeight(modRows, catRows, scale);
+            GetVerticalLayout(vpHeight, height, scale, out var top, out _, out var tipsY);
+            var listY = top + TopMargin * scale + tabsHeight;
             if (GetListHeight(tipsY, listY, scale) >= MinVisibleRows * ItemHeight * scale) break;
-            scale = Math.Max(1f, scale - 0.05f);
+            height = Math.Min(MaxMenuHeight, height + 0.01f);
         }
 
         _fitRequested = requested;
-        _fitWidth = vpWidth;
-        _fitHeight = vpHeight;
-        _fitScale = scale;
-        return scale;
+        _fitBoxWidth = boxWidth;
+        _fitScreenHeight = vpHeight;
+        _fitHeight = height;
+        return height;
     }
 
     /// Builds the list of rows that fit inside boxWidth, each row a list of tab indices.
@@ -1185,14 +1190,18 @@ public class LevelModOptions : LevelBase
     {
         base.Draw();
         var vp = Game1.Instance.GraphicsDevice.Viewport;
-        var scale = FitScale(Clamp(SaS2ModOptions.MenuScale.Value, 0.5f, 2f), vp.Width, vp.Height);
-        var boxWidth = vp.Width * 0.5f * scale;
-        GetVerticalLayout(vp.Height, scale, out var boxY, out var boxBottom, out var tipsY);
+        // Text and spacing grow with the screen above 1080p, the width and height options only change the box.
+        var scale = Math.Max(1f, vp.Height / 1080f);
+        var boxWidth = vp.Width * 0.5f * Clamp(SaS2ModOptions.MenuWidth.Value, MinMenuSize, MaxMenuWidth);
+        var height = FitHeight(Clamp(SaS2ModOptions.MenuHeight.Value, MinMenuSize, MaxMenuHeight), boxWidth,
+            vp.Height, scale);
+        GetVerticalLayout(vp.Height, height, scale, out var boxY, out var boxBottom, out var tipsY);
         var boxHeight = boxBottom - boxY;
 
         // Always assume local coop; menu takes place in respective player's side
-        // Above scale 1 the second player's box grows to the left instead of running off the right edge.
-        var margin = boxWidth * 0.025f;
+        // Above width 1 the second player's box grows to the left instead of running off the right edge.
+        // Wide boxes keep the margin of the default width, so the option names stay on the screen.
+        var margin = Math.Min(boxWidth, vp.Width * 0.5f) * 0.025f;
         var isMainPlayer = player.ID == GameSessionMgr.gameSession.mainPlayerIdx;
         var boxX = isMainPlayer
             ? 0f - margin
@@ -1294,11 +1303,11 @@ public class LevelModOptions : LevelBase
                 new Color(1f, 1f, 1f, 0.35f));
         }
 
-        DrawHelpBar(boxX, boxWidth, tipsY, vp.Height, scale);
+        DrawHelpBar(boxX, boxWidth, tipsY, boxBottom, scale);
     }
 
     // Control tips plus the selected setting's description, drawn right under the tip bar.
-    private void DrawHelpBar(float boxX, float boxWidth, float tipsY, float vpHeight, float scale = 1f)
+    private void DrawHelpBar(float boxX, float boxWidth, float tipsY, float boxBottom, float scale = 1f)
     {
         var useKeyboard = player.inputProfile.keyMouseEnable;
         // The game measures any literal '[' as a fixed-width icon, so plain key names are written without brackets to keep the fitting exact.
@@ -1371,11 +1380,11 @@ public class LevelModOptions : LevelBase
         var line2Y = tipsY + 30f * scale;
         DrawFittedText(bottom, new Vector2(centerX, line2Y), Color.White, 0.6f * scale, 1, maxWidth, player, 1);
 
-        DrawSelectedDescription(boxX, boxWidth, line2Y + 30f * scale, vpHeight, scale);
+        DrawSelectedDescription(boxX, boxWidth, line2Y + 30f * scale, boxBottom, scale);
     }
 
     // Draws what the currently selected setting does (its config description), word-wrapped to the menu width.
-    private void DrawSelectedDescription(float boxX, float boxWidth, float startY, float vpHeight, float scale)
+    private void DrawSelectedDescription(float boxX, float boxWidth, float startY, float boxBottom, float scale)
     {
         if (_displayedConfigs is not { Count: > 0 } || _selectedIndex < 0 || _selectedIndex >= _displayedConfigs.Count)
             return;
@@ -1390,8 +1399,8 @@ public class LevelModOptions : LevelBase
         var color = new Color(0.75f, 0.75f, 0.75f, 1f);
         var centerX = boxX + boxWidth / 2f;
         var y = startY;
-        // Stop once the lines would run off the bottom of the screen.
-        foreach (var line in WrapText(desc, size, boxWidth - 80f * scale).TakeWhile(_ => !(y > vpHeight - 10f * scale)))
+        // Stop once the lines would run off the bottom of the box.
+        foreach (var line in WrapText(desc, size, boxWidth - 80f * scale).TakeWhile(_ => !(y > boxBottom - 2f * scale)))
         {
             Text.DrawText(new StringBuilder(line), new Vector2(centerX, y), color, size, 1, player, 1);
             y += size * 40f;
